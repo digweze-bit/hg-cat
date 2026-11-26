@@ -24,9 +24,13 @@ export default function RequireAuth({ children }) {
   if (!profile.approved) return (
     <div style={{ display:'flex', alignItems:'center', justifyContent:'center', minHeight:'100vh', padding:'24px' }}>
       <div style={{ maxWidth:400, textAlign:'center' }}>
-        <div style={{ fontFamily:'var(--font-serif)', fontSize:'1.5rem', marginBottom:12 }}>Access Pending</div>
+        <div style={{ fontFamily:'var(--font-serif)', fontSize:'1.5rem', marginBottom:12 }}>
+          {profile.declined ? 'No Access' : 'Access Pending'}
+        </div>
         <p style={{ color:'var(--muted)', fontSize:14, lineHeight:1.7 }}>
-          Your account is awaiting approval by an administrator.
+          {profile.declined
+            ? 'This account does not have access to the staff portal. Speak to a gallery admin if you think that is a mistake.'
+            : 'Your request has been sent to the gallery admin. You’ll be able to sign in once they approve your account.'}
         </p>
         <button className="btn btn-outline mt-4"
           onClick={signOut}>

@@ -35,7 +35,7 @@ const NAV = [
   { path: '/admin/jobs', label: 'Team jobs', icon: '\u2611', badge: 'jobs' },
   { path: '/admin/hr', label: 'Job Check', icon: '\uD83D\uDCCB' },
   { path: '/admin/settings', label: 'Settings', icon: '\u2699' },
-  { path: '/admin/users', label: 'Staff users', icon: '\u25C9' },
+  { path: '/admin/users', label: 'Staff users', icon: '\u25C9', badge: 'staff' },
 ]
 
 export default function AdminLayout() {
@@ -45,6 +45,7 @@ export default function AdminLayout() {
   const location = useLocation()
   const shopCount = useShopCount()
   const jobsCount = useJobsCount(profile?.id)
+  const staffCount = useStaffCount(profile?.role === 'admin')
 
   const isActive = (path) => {
     if (path === '/admin') return location.pathname === '/admin'
@@ -80,6 +81,10 @@ export default function AdminLayout() {
                 {item.badge === 'jobs' && jobsCount > 0 && (
                   <span style={{ marginLeft:'auto', background:'#E05C2A', color:'#fff', borderRadius:10, fontSize:10, fontWeight:600, padding:'1px 7px' }}
                     aria-label={`${jobsCount} jobs need you`}>{jobsCount}</span>
+                )}
+                {item.badge === 'staff' && staffCount > 0 && (
+                  <span style={{ marginLeft:'auto', background:'#E05C2A', color:'#fff', borderRadius:10, fontSize:10, fontWeight:600, padding:'1px 7px' }}
+                    aria-label={`${staffCount} staff awaiting approval`}>{staffCount}</span>
                 )}
               </div>
             )
@@ -161,6 +166,26 @@ function useJobsCount(uid) {
     window.addEventListener('jobs:changed', count)
     return () => { alive = false; clearInterval(t); window.removeEventListener('jobs:changed', count) }
   }, [uid])
+  return n
+}
+
+// Staff who have requested access and are waiting for an admin to approve
+// them. Admins only: RLS shows every profile to an admin and nobody else.
+function useStaffCount(isAdmin) {
+  const [n, setN] = useState(0)
+  useEffect(() => {
+    if (!isAdmin) { setN(0); return }
+    let alive = true
+    async function count() {
+      const { count: c } = await supabase.from('profiles')
+        .select('id', { count: 'exact', head: true }).eq('approved', false).eq('declined', false)
+      if (alive) setN(c || 0)
+    }
+    count()
+    const t = setInterval(count, 60000)
+    window.addEventListener('staff:changed', count)
+    return () => { alive = false; clearInterval(t); window.removeEventListener('staff:changed', count) }
+  }, [isAdmin])
   return n
 }
 

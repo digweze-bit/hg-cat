@@ -200,6 +200,23 @@ Deno.serve(async (req) => {
         q.email || undefined);
       break;
 
+    // Not the shop: someone asked for staff access at /admin/login and
+    // cannot get in until an admin approves them (public.staff_signup_notify).
+    case "staff_signup_requested": {
+      const u = payload.staff || {};
+      const who = u.full_name || u.email;
+      const users = `${site}/admin/users`;
+      staff(`Staff access request: ${who}`,
+        layout("Someone has asked for staff access",
+          rows([["Name", u.full_name || "—"], ["Email", u.email],
+                ["Requested", u.created_at ? new Date(u.created_at).toUTCString().replace(" GMT", " UTC") : ""]])
+          + `<p>They cannot sign in to HG Cat until you approve the account.</p>`
+          + button(users, "Approve in HG Cat")),
+        `Staff access request from ${who} (${u.email}). They can't sign in until approved: ${users}`,
+        u.email || undefined);
+      break;
+    }
+
     default:
       return new Response(`Unknown event ${event}`, { status: 400 });
   }

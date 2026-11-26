@@ -40,13 +40,31 @@ export function AuthProvider({ children }) {
     if (error) throw error
   }
 
+  // New staff request access themselves. The handle_new_user trigger makes
+  // their profiles row 'staff' and unapproved — an admin approves it on the
+  // Staff users page — and staff_signup_notify alerts the gallery.
+  async function signUp(email, password, fullName) {
+    const { data, error } = await supabase.auth.signUp({
+      email,
+      password,
+      options: { data: { full_name: fullName || '' } },
+    })
+    if (error) throw error
+    // With email confirmation on, Supabase returns a stub user with no
+    // identities when the address is already registered.
+    if (data?.user && Array.isArray(data.user.identities) && data.user.identities.length === 0) {
+      throw new Error('An account with this email already exists — sign in instead.')
+    }
+    return data
+  }
+
   async function signOut() {
     await supabase.auth.signOut()
     setProfile(null)
   }
 
   return (
-    <AuthContext.Provider value={{ user, profile, signIn, signOut, loading: user === undefined }}>
+    <AuthContext.Provider value={{ user, profile, signIn, signUp, signOut, loading: user === undefined }}>
       {children}
     </AuthContext.Provider>
   )
