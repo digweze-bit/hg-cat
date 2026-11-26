@@ -6,6 +6,12 @@
       "runtimeExecutable": "npm",
       "runtimeArgs": ["run", "dev"],
       "port": 5173
+    },
+    {
+      "name": "hg-admin dev",
+      "runtimeExecutable": "npm",
+      "runtimeArgs": ["--prefix", "C:/hg-admin", "run", "dev"],
+      "port": 5174
     }
   ]
 }

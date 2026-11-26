@@ -466,7 +466,7 @@ function ListingModal({ listing, onClose, onSaved }) {
       const { data: artists } = await supabase.from('artists').select('id').ilike('name', `%${q}%`).limit(20)
       const artistIds = (artists || []).map(a => a.id)
       let query = supabase.from('artworks')
-        .select('id, title, year, medium, dimensions, dimension_unit, thumbnail_url, image_url, retail_price, price_currency, hg_code, availability, artists(name)')
+        .select('id, title, year, medium, dimensions, dimension_unit, thumbnail_url, image_url, price, retail_price, price_currency, hg_code, availability, artists(name)')
         .eq('availability', 'Available').limit(30)
       query = artistIds.length
         ? query.or(`title.ilike.%${q}%,hg_code.ilike.%${q}%,artist_id.in.(${artistIds.join(',')})`)
@@ -482,7 +482,8 @@ function ListingModal({ listing, onClose, onSaved }) {
     setForm(f => ({
       ...f,
       price_ngn: f.price_ngn || ((a.price_currency || 'NGN') === 'NGN' && a.retail_price ? a.retail_price : ''),
-      price_usd: f.price_usd || (a.price_currency === 'USD' && a.retail_price ? a.retail_price : ''),
+      // retail_price is held in NGN, so the USD figure comes from the quoted price text
+      price_usd: f.price_usd || (a.price_currency === 'USD' ? Number(String(a.price || '').replace(/[^0-9.]/g, '')) || '' : ''),
     }))
   }
 
@@ -520,7 +521,7 @@ function ListingModal({ listing, onClose, onSaved }) {
               <div style={{ flex: 1 }}>
                 <div style={{ fontWeight: 500 }}>{artwork.title}</div>
                 <div style={{ fontSize: 12, color: 'var(--muted)' }}>{[artwork.artists?.name, artwork.year, artwork.medium, dimensionsText(artwork.dimensions, artwork.dimension_unit)].filter(Boolean).join(' · ')}</div>
-                {artwork.retail_price && <div style={{ fontSize: 12, color: 'var(--muted)' }}>HG Cat retail price: {formatMoney(artwork.retail_price, artwork.price_currency || 'NGN')}</div>}
+                {artwork.retail_price && <div style={{ fontSize: 12, color: 'var(--muted)' }}>HG Cat retail price: {artwork.price || formatMoney(artwork.retail_price, artwork.price_currency || 'NGN')}</div>}
               </div>
               {isNew && <button className="btn btn-ghost btn-sm" onClick={() => setArtwork(null)}>Change</button>}
             </div>
