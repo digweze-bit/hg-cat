@@ -5,7 +5,8 @@ import "jsr:@supabase/functions-js/edge-runtime.d.ts";
 // WhatsApp alert when the Cloud API is configured.
 //
 // Secrets: WEBHOOK_SECRET, RESEND_API_KEY, NOTIFY_TO (shared with
-// send-inquiry-email). Optional WhatsApp: WHATSAPP_TOKEN, WHATSAPP_PHONE_ID,
+// send-inquiry-email), optional STAFF_NOTIFY_TO for staff access requests
+// (defaults to info@). Optional WhatsApp: WHATSAPP_TOKEN, WHATSAPP_PHONE_ID,
 // MANAGER_WHATSAPP (comma-separated, international format without +),
 // WHATSAPP_TEMPLATE (default "hg_shop_alert", one {{1}} body parameter),
 // WHATSAPP_LANG (default "en").
@@ -15,6 +16,11 @@ const WEBHOOK_SECRET = Deno.env.get("WEBHOOK_SECRET");
 const NOTIFY_TO = (Deno.env.get("NOTIFY_TO") || "info@hourglassgallery.com")
   .split(",").map((s) => s.trim()).filter(Boolean);
 const FROM = "Hourglass Gallery <orders@notify.hourglassgallery.com>";
+
+// Staff access requests are an admin matter, so they go to the gallery admin
+// alone rather than to everyone on NOTIFY_TO.
+const STAFF_NOTIFY_TO = (Deno.env.get("STAFF_NOTIFY_TO") || "info@hourglassgallery.com")
+  .split(",").map((s) => s.trim()).filter(Boolean);
 
 const WA_TOKEN = Deno.env.get("WHATSAPP_TOKEN");
 const WA_PHONE_ID = Deno.env.get("WHATSAPP_PHONE_ID");
@@ -202,18 +208,19 @@ Deno.serve(async (req) => {
 
     // Not the shop: someone asked for staff access at /admin/login and
     // cannot get in until an admin approves them (public.staff_signup_notify).
+    // Admin only — STAFF_NOTIFY_TO, not the wider NOTIFY_TO list, and no
+    // WhatsApp alert to the managers.
     case "staff_signup_requested": {
       const u = payload.staff || {};
       const who = u.full_name || u.email;
       const users = `${site}/admin/users`;
-      staff(`Staff access request: ${who}`,
+      jobs.push(sendEmail(STAFF_NOTIFY_TO, `Staff access request: ${who}`,
         layout("Someone has asked for staff access",
           rows([["Name", u.full_name || "—"], ["Email", u.email],
                 ["Requested", u.created_at ? new Date(u.created_at).toUTCString().replace(" GMT", " UTC") : ""]])
           + `<p>They cannot sign in to HG Cat until you approve the account.</p>`
           + button(users, "Approve in HG Cat")),
-        `Staff access request from ${who} (${u.email}). They can't sign in until approved: ${users}`,
-        u.email || undefined);
+        u.email || undefined));
       break;
     }
 
