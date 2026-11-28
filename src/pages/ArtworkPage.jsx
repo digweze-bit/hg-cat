@@ -96,13 +96,13 @@ export default function ArtworkPage() {
   function printPage() { window.print() }
 
   if (loading) return (
-    <div style={{ minHeight:'100vh', background:'#faf8f5', display:'flex', alignItems:'center', justifyContent:'center' }}>
+    <div style={{ minHeight:'100vh', background:'#fff', display:'flex', alignItems:'center', justifyContent:'center' }}>
       <div style={{ fontFamily:"'Inter',-apple-system,sans-serif", color:'#9a9490', fontSize:13 }}>Loading...</div>
     </div>
   )
 
   if (!artwork) return (
-    <div style={{ minHeight:'100vh', background:'#faf8f5', display:'flex', flexDirection:'column', alignItems:'center', justifyContent:'center', gap:16 }}>
+    <div style={{ minHeight:'100vh', background:'#fff', display:'flex', flexDirection:'column', alignItems:'center', justifyContent:'center', gap:16 }}>
       <div style={{ fontFamily:"'Cormorant Garamond',Georgia,serif", fontSize:22, color:'#1a1714' }}>Artwork not found</div>
       <button onClick={() => navigate('/')} style={{ fontFamily:"'Inter',sans-serif", fontSize:13, color:'#9a9490', background:'none', border:'none', cursor:'pointer', textDecoration:'underline' }}>&larr; Back to catalogue</button>
     </div>
@@ -134,7 +134,7 @@ export default function ArtworkPage() {
         .aw-body { font-family:'Inter',-apple-system,sans-serif; }
       `}</style>
 
-      <div className="aw-body" style={{ minHeight:'100vh', background:'#faf8f5', overflowY:'auto' }}>
+      <div className="aw-body" style={{ minHeight:'100vh', background:'#fff', overflowY:'auto' }}>
 
         {/* Top bar — logo only */}
         <div className="no-print" style={{ borderBottom:'1px solid #e8e3db', background:'#fff', padding:'14px 20px', display:'flex', alignItems:'center', justifyContent:'center' }}>
@@ -237,7 +237,7 @@ export default function ArtworkPage() {
 
           {/* About — full width, below the two-column area */}
           {(artist?.bio || artwork.writeup) && (
-            <div style={{ background:'#f7f4ef', borderRadius:3, padding:'24px 26px', marginTop:32 }}>
+            <div style={{ background:'#fff', border:'1px solid #e8e3db', borderRadius:3, padding:'24px 26px', marginTop:32 }}>
               {artwork.writeup && (
                 <>
                   <div style={{ fontSize:10, fontWeight:600, letterSpacing:'.1em', textTransform:'uppercase', color:'#000', marginBottom:10 }}>About this work</div>
