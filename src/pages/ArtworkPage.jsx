@@ -238,21 +238,21 @@ export default function ArtworkPage() {
           {/* About — full width, below the two-column area */}
           {(artist?.bio || artwork.writeup) && (
             <div style={{ background:'#f7f4ef', borderRadius:3, padding:'24px 26px', marginTop:32 }}>
+              {artwork.writeup && (
+                <>
+                  <div style={{ fontSize:10, fontWeight:600, letterSpacing:'.1em', textTransform:'uppercase', color:'#000', marginBottom:10 }}>About this work</div>
+                  <div style={{ fontSize:13, color:'#000', lineHeight:1.75 }}>{artwork.writeup.split('\n\n').map((p,i) => <p key={i} style={{ marginBottom:'1em' }}>{p.trim()}</p>)}</div>
+                </>
+              )}
               {artist?.bio && (
                 <>
-                  <div style={{ fontSize:10, fontWeight:600, letterSpacing:'.1em', textTransform:'uppercase', color:'#9a9490', marginBottom:10 }}>About the artist</div>
+                  {artwork.writeup && <div style={{ borderTop:'1px solid #e8e3db', margin:'20px 0', clear:'both' }} />}
+                  <div style={{ fontSize:10, fontWeight:600, letterSpacing:'.1em', textTransform:'uppercase', color:'#000', marginBottom:10 }}>About the artist</div>
                   {artist.portrait_url && (
                     <img src={artist.portrait_url} alt={artist.name}
                       style={{ width:48, height:48, borderRadius:'50%', objectFit:'cover', float:'left', marginRight:14, marginBottom:4 }}/>
                   )}
-                  <div style={{ fontSize:13, color:'#3d3a36', lineHeight:1.75 }}>{artist.bio.split('\n\n').map((p,i) => <p key={i} style={{ marginBottom:'1em' }}>{p.trim()}</p>)}</div>
-                </>
-              )}
-              {artwork.writeup && (
-                <>
-                  {artist && artist.bio && <div style={{ borderTop:'1px solid #e8e3db', margin:'20px 0' }} />}
-                  <div style={{ fontSize:10, fontWeight:600, letterSpacing:'.1em', textTransform:'uppercase', color:'#9a9490', marginBottom:10 }}>About this work</div>
-                  <div style={{ fontSize:13, color:'#3d3a36', lineHeight:1.75 }}>{artwork.writeup.split('\n\n').map((p,i) => <p key={i} style={{ marginBottom:'1em' }}>{p.trim()}</p>)}</div>
+                  <div style={{ fontSize:13, color:'#000', lineHeight:1.75 }}>{artist.bio.split('\n\n').map((p,i) => <p key={i} style={{ marginBottom:'1em' }}>{p.trim()}</p>)}</div>
                 </>
               )}
             </div>
