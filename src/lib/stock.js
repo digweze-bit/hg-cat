@@ -106,104 +106,55 @@ export const tagUrl = id => `${window.location.origin}/t/${id}`
 
 const esc = s => String(s ?? '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;')
 
-// The gallery's sticker sheet: A4 cut into 4 columns × 14 rows, edge to edge,
-// so each sticker is 52.5 × 21.2 mm (about 2 × 0.83 in). Content keeps a
-// 1.5 mm inner margin because printers can't print to the paper edge.
-export const TAG_SHEET = { cols: 4, rows: 14, w: 52.5, h: 297 / 14, pageW: 210, pageH: 297 }
-export const TAGS_PER_SHEET = TAG_SHEET.cols * TAG_SHEET.rows
-
-// Printers feed paper slightly off, and real sticker sheets don't always match
-// their nominal size. After printing the test sheet staff can shift the whole
-// layout (x, y in mm) and set the measured sticker height/width, so the rows
-// stop drifting down the page. Kept per browser, since it belongs to that printer.
-const NUDGE_KEY = 'hgcat-tag-nudge'
-const DEFAULT_NUDGE = { x: 0, y: 0, h: Number(TAG_SHEET.h.toFixed(2)), w: TAG_SHEET.w }
-const num = (v, d) => { const n = Number(v); return Number.isFinite(n) && v !== '' && v != null ? n : d }
-export function loadNudge() {
-  try {
-    const v = JSON.parse(localStorage.getItem(NUDGE_KEY)) || {}
-    return { x: num(v.x, 0), y: num(v.y, 0), h: num(v.h, DEFAULT_NUDGE.h), w: num(v.w, DEFAULT_NUDGE.w) }
-  } catch { return { ...DEFAULT_NUDGE } }
-}
-export function saveNudge(n) {
-  try { localStorage.setItem(NUDGE_KEY, JSON.stringify(n)) } catch { /* private mode */ }
-}
-export const resetNudge = () => ({ ...DEFAULT_NUDGE })
-
-function sheetCss(nudge = {}) {
-  const S = TAG_SHEET
-  const x = num(nudge.x, 0), y = num(nudge.y, 0)
-  const h = Math.min(Math.max(num(nudge.h, DEFAULT_NUDGE.h), 15), 30)
-  const w = Math.min(Math.max(num(nudge.w, DEFAULT_NUDGE.w), 40), 60)
-  return `@page{size:A4;margin:0}
-*{box-sizing:border-box;margin:0;padding:0}
-html,body{width:${S.pageW}mm}
-body{font-family:Arial,"Helvetica Neue",sans-serif;color:#000;-webkit-print-color-adjust:exact;print-color-adjust:exact}
-.sheet{position:relative;width:${S.pageW}mm;height:${S.pageH}mm;overflow:hidden;page-break-after:always;break-after:page}
-.sheet:last-child{page-break-after:auto;break-after:auto}
-.grid{position:absolute;left:${x}mm;top:${y}mm;display:grid;grid-template-columns:repeat(${S.cols},${w}mm);grid-template-rows:repeat(${S.rows},${h}mm)}
-.tag{display:flex;align-items:center;gap:1.6mm;padding:2.5mm 2mm;overflow:hidden}
-.qr{width:14mm;height:14mm;flex-shrink:0;image-rendering:pixelated}
-.txt{min-width:0;flex:1;line-height:1.15;overflow:hidden}
-.code{font-size:9pt;font-weight:700;letter-spacing:.02em;white-space:nowrap}
-.artist{font-size:6.2pt;font-weight:700;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;margin-top:.4mm}
-.title{font-size:6pt;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
-.meta{font-size:5.4pt;color:#333;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
-.n{font-size:8pt;color:#999}
-@media screen{body{background:#e9e6e0}.sheet{background:#fff;margin:12px auto;box-shadow:0 2px 10px rgba(0,0,0,.15)}.tag{outline:1px dashed #ccc}
-.note{width:${S.pageW}mm;margin:12px auto 0;font-size:13px;line-height:1.5;color:#1a1714}}
-@media print{.note{display:none}}`
-}
-
-const PRINT_NOTE = `<div class="note"><strong>Before printing:</strong> in the print dialog set <strong>Margins: None</strong> and
-<strong>Scale: 100%</strong> (not "Fit to page"), and turn off headers and footers. Print one sheet on plain paper first and hold it against the sticker sheet.</div>`
-
-function writeAndPrint(win, title, css, body) {
-  if (!win || win.closed) throw new Error('Allow pop-ups to print tags')
-  win.document.open()
-  win.document.write(`<!DOCTYPE html><html><head><meta charset="UTF-8"><title>${esc(title)}</title><style>${css}</style></head><body>${PRINT_NOTE}${body}</body></html>`)
-  win.document.close()
-  setTimeout(() => win.print(), 600)
-}
-
-function sheets(cells) {
-  const out = []
-  for (let i = 0; i < cells.length; i += TAGS_PER_SHEET) {
-    out.push(`<div class="sheet"><div class="grid">${cells.slice(i, i + TAGS_PER_SHEET).join('')}</div></div>`)
-  }
-  return out.join('')
-}
-
-// `skip` leaves that many stickers blank at the start so a part-used sheet can
-// go back through the printer. `win` must be opened synchronously in the click
-// handler, or pop-up blockers stop it.
+// A4 sheet of 24 tags (3 × 8, 63.5 × 33.9 mm — Avery L7159 / J8159 layout),
+// meant for the back of each work. `skip` leaves that many labels blank at the
+// start so a part-used sheet can go back through the printer. `win` must be
+// opened synchronously in the click handler, or pop-up blockers stop it.
 export function openPrintWindow() {
   const win = window.open('', '_blank', 'width=900,height=1000')
   if (win) win.document.write('<p style="font-family:sans-serif;padding:24px">Preparing tags…</p>')
   return win
 }
 
-export async function printTags(win, works, artistName, { skip = 0, nudge = loadNudge() } = {}) {
+export async function printTags(win, works, artistName, { skip = 0 } = {}) {
   const tags = await Promise.all(works.map(async w => ({
-    w, qr: await QRCode.toDataURL(tagUrl(w.id), { margin: 0, width: 280, errorCorrectionLevel: 'M' }),
+    w, qr: await QRCode.toDataURL(tagUrl(w.id), { margin: 0, width: 240, errorCorrectionLevel: 'M' }),
   })))
   const cells = [...Array(skip).fill('<div class="tag"></div>'), ...tags.map(({ w, qr }) => `
     <div class="tag">
       <img class="qr" src="${qr}" alt="">
       <div class="txt">
+        <div class="brand">Hourglass Gallery</div>
         <div class="code">${esc(w.hg_code || '—')}</div>
         <div class="artist">${esc(artistName(w.artist_id))}</div>
         <div class="title">${esc(w.title)}</div>
         <div class="meta">${esc([w.year, sizeText(w)].filter(Boolean).join(' · '))}</div>
       </div>
     </div>`)]
-  writeAndPrint(win, `Stock tags (${works.length})`, sheetCss(nudge), sheets(cells))
-}
+  const pages = []
+  for (let i = 0; i < cells.length; i += 24) pages.push(`<div class="sheet">${cells.slice(i, i + 24).join('')}</div>`)
 
-// One sheet with every sticker outlined and numbered, to print on plain paper
-// and hold against the sticker sheet to check the line-up.
-export function printTestSheet(win, nudge = loadNudge()) {
-  const cells = Array.from({ length: TAGS_PER_SHEET }, (_, i) =>
-    `<div class="tag" style="outline:.2mm solid #000;justify-content:center"><span class="n">${i + 1}</span></div>`)
-  writeAndPrint(win, 'Stock tag test sheet', sheetCss(nudge), sheets(cells))
+  const html = `<!DOCTYPE html><html><head><meta charset="UTF-8"><title>Stock tags (${works.length})</title>
+<style>
+@page{size:A4;margin:0}
+*{box-sizing:border-box;margin:0;padding:0}
+body{font-family:-apple-system,"Segoe UI",Arial,sans-serif;color:#1a1714}
+.sheet{width:210mm;height:297mm;padding:13.1mm 7.2mm 0;display:grid;grid-template-columns:repeat(3,63.5mm);grid-auto-rows:33.9mm;column-gap:2.5mm;page-break-after:always}
+.sheet:last-child{page-break-after:auto}
+.tag{display:flex;align-items:center;gap:2.5mm;padding:2.5mm 3mm;overflow:hidden}
+.qr{width:26mm;height:26mm;flex-shrink:0}
+.txt{min-width:0;line-height:1.2}
+.brand{font-size:5.5pt;letter-spacing:.12em;text-transform:uppercase;color:#6b6760}
+.code{font-size:11pt;font-weight:700;margin:.6mm 0}
+.artist{font-size:7pt;font-weight:600;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.title{font-size:7pt;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden}
+.meta{font-size:6pt;color:#6b6760;margin-top:.5mm}
+@media screen{body{background:#e9e6e0}.sheet{background:#fff;margin:12px auto;box-shadow:0 2px 10px rgba(0,0,0,.15)}.tag{outline:1px dashed #ddd}}
+</style></head><body>${pages.join('')}</body></html>`
+
+  if (!win || win.closed) throw new Error('Allow pop-ups to print tags')
+  win.document.open()
+  win.document.write(html)
+  win.document.close()
+  setTimeout(() => win.print(), 600)
 }

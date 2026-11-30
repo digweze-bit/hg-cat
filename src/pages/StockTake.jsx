@@ -2,7 +2,7 @@ import { useState, useEffect, useMemo } from 'react'
 import { useNavigate } from 'react-router-dom'
 import { supabase } from '../lib/supabase'
 import { cacheInvalidate } from '../lib/cache'
-import { LOCATIONS, LEGACY_LOCATIONS, COUNT_STATUS, ARTWORK_FIELDS, selectAll, sizeText, printTags, openPrintWindow, printTestSheet, loadNudge, saveNudge, resetNudge, TAG_SHEET, TAGS_PER_SHEET } from '../lib/stock'
+import { LOCATIONS, LEGACY_LOCATIONS, COUNT_STATUS, ARTWORK_FIELDS, selectAll, sizeText, printTags, openPrintWindow } from '../lib/stock'
 
 // Stock take section: every count ever run (with its differences and how they
 // were resolved), starting a new count, and printing QR stock tags.
@@ -184,46 +184,6 @@ function StartModal({ artists, onClose, onStarted }) {
 }
 
 // ── QR TAGS ──────────────────────────────────────────────────
-// Test sheet + nudge, so the print lines up with the precut stickers on this
-// computer's printer. The nudge is saved in this browser.
-function TagAlignment() {
-  const [open, setOpen] = useState(false)
-  const [nudge, setNudge] = useState(loadNudge)
-  const [err, setErr] = useState('')
-  const set = (k, v) => { const n = { ...nudge, [k]: v }; setNudge(n); saveNudge(n) }
-  function test() {
-    setErr('')
-    const win = openPrintWindow()
-    try { if (!win) throw new Error('Allow pop-ups for HG Cat to print'); printTestSheet(win, nudge) }
-    catch (e) { setErr(e.message) }
-  }
-  if (!open) return <div><button className="btn btn-ghost btn-sm" style={{ paddingLeft: 0 }} onClick={() => setOpen(true)}>Line up with the sticker sheet{'…'}</button></div>
-  return (
-    <div style={{ marginTop: 10, paddingTop: 10, borderTop: '1px solid var(--line-soft)' }}>
-      <ol style={{ margin: '0 0 8px 18px', padding: 0 }}>
-        <li>Print the test sheet on plain paper (Margins: None, Scale: 100%).</li>
-        <li>Hold it against a sticker sheet up to the light.</li>
-        <li>If the boxes get further off the stickers row by row, measure one sticker on the sheet with a ruler and enter its height and width.</li>
-        <li>If every box is off by the same amount, shift the whole layout: minus to move left or up, plus to move right or down. Then test again.</li>
-      </ol>
-      <div style={{ display: 'flex', gap: 12, alignItems: 'center', flexWrap: 'wrap' }}>
-        <label style={{ display: 'flex', gap: 6, alignItems: 'center' }}>Sticker height
-          <input className="form-input" type="number" step="0.1" min="15" max="30" style={{ width: 76 }} value={nudge.h} onChange={e => set('h', e.target.value)} /> mm</label>
-        <label style={{ display: 'flex', gap: 6, alignItems: 'center' }}>width
-          <input className="form-input" type="number" step="0.1" min="40" max="60" style={{ width: 76 }} value={nudge.w} onChange={e => set('w', e.target.value)} /> mm</label>
-        <label style={{ display: 'flex', gap: 6, alignItems: 'center' }}>Move right
-          <input className="form-input" type="number" step="0.5" style={{ width: 72 }} value={nudge.x} onChange={e => set('x', e.target.value)} /> mm</label>
-        <label style={{ display: 'flex', gap: 6, alignItems: 'center' }}>Move down
-          <input className="form-input" type="number" step="0.5" style={{ width: 72 }} value={nudge.y} onChange={e => set('y', e.target.value)} /> mm</label>
-        <button className="btn btn-outline btn-sm" onClick={test}>Print test sheet</button>
-        <button className="btn btn-ghost btn-sm" onClick={() => { const n = resetNudge(); setNudge(n); saveNudge(n) }}>Reset</button>
-        <button className="btn btn-ghost btn-sm" onClick={() => setOpen(false)}>Done</button>
-      </div>
-      {err && <div style={{ color: 'var(--red)', marginTop: 6 }}>{err}</div>}
-    </div>
-  )
-}
-
 function Tags({ artists }) {
   const [artistId, setArtistId] = useState('')
   const [location, setLocation] = useState('')
@@ -292,10 +252,8 @@ function Tags({ artists }) {
   return (
     <>
       <div className="card" style={{ padding: '12px 16px', marginBottom: 14, fontSize: 13, lineHeight: 1.6 }}>
-        Print a small QR tag for the back of each work on the gallery's A4 sticker sheets ({TAG_SHEET.cols} across {'×'} {TAG_SHEET.rows} down,
-        {' '}{TAGS_PER_SHEET} stickers of about {TAG_SHEET.w} {'×'} {TAG_SHEET.h.toFixed(1)} mm).
+        Print a small QR tag for the back of each work (A4 sheets of 24 labels, 63.5 {'×'} 33.9 mm {'—'} Avery L7159 or similar).
         Scanning a tag with any phone camera opens the work in HG Cat, where it can be ticked off in a stock take or moved to a new location.
-        <TagAlignment />
       </div>
       <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', marginBottom: 12 }}>
         <select className="form-select" style={{ maxWidth: 260 }} value={artistId} onChange={e => setArtistId(e.target.value)}>
@@ -347,7 +305,7 @@ function Tags({ artists }) {
               </label>
             )}
             <label style={{ display: 'flex', gap: 6, alignItems: 'center' }}>
-              Skip <input className="form-input" type="number" min="0" max={TAGS_PER_SHEET - 1} style={{ width: 64 }} value={skip} onChange={e => setSkip(e.target.value)} /> used stickers on the first sheet
+              Skip <input className="form-input" type="number" min="0" max="23" style={{ width: 64 }} value={skip} onChange={e => setSkip(e.target.value)} /> used labels on the first sheet
             </label>
             <button className="btn btn-primary" disabled={!chosen.length || !!busy} onClick={print}>{busy || `Print ${chosen.length} tag${chosen.length === 1 ? '' : 's'}`}</button>
           </div>
