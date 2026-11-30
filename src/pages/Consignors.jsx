@@ -3,6 +3,7 @@ import { useNavigate } from 'react-router-dom'
 import { supabase } from '../lib/supabase'
 import { cacheInvalidate } from '../lib/cache'
 import { printConsignmentNote, consignedOn, DEFAULT_CONSIGNMENT_TERMS } from '../lib/consignmentNote'
+import QuickConsignmentNote from '../components/QuickConsignmentNote'
 
 const CONSIGNOR_TYPES = ['Artist', 'Estate', 'Collector', 'Dealer', 'Institution', 'Other']
 const TERM_TYPES = ['commission', 'fixed']
@@ -22,6 +23,7 @@ export default function Consignors() {
   const [editTarget, setEditTarget] = useState(null)
   const [saving, setSaving]         = useState(false)
   const [note, setNote]             = useState(null)   // { consignorId, picked:Set, terms } while the note picker is open
+  const [quick, setQuick]           = useState(false)  // new signed consignment note (photos + on-screen signatures)
 
   const blank = {
     name:'', type:'Collector', email:'', phone:'', address:'',
@@ -148,8 +150,9 @@ export default function Consignors() {
             <div className="page-title">Consignors</div>
             <div className="page-subtitle">{consignors.length} on record</div>
           </div>
-          <div style={{display:'flex', gap:8}}>
-            <button className="btn btn-outline" onClick={()=>openNote(selected)}>Consignment note</button>
+          <div style={{display:'flex', gap:8, flexWrap:'wrap', justifyContent:'flex-end'}}>
+            <button className="btn btn-primary" onClick={()=>setQuick(true)}>+ New consignment note</button>
+            <button className="btn btn-outline" onClick={()=>openNote(selected)}>Print note</button>
             <button className="btn btn-primary" onClick={openNew}>+ Add consignor</button>
           </div>
         </div>
@@ -279,6 +282,11 @@ export default function Consignors() {
             </table>}
           </div>
         </div>
+      )}
+
+      {quick && (
+        <QuickConsignmentNote consignors={consignors} initialConsignorId={selected?.id || ''}
+          onClose={()=>setQuick(false)} onSaved={load}/>
       )}
 
       {/* \u2500\u2500 MODAL \u2014 consignment note \u2500\u2500 */}

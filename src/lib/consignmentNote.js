@@ -31,13 +31,13 @@ export function consignedOn(w) {
   return w.consignment_date || (w.created_at ? String(w.created_at).slice(0, 10) : null)
 }
 
-function workTerms(w, consignor) {
+export function workTerms(w, consignor) {
   const rate = w.commission_rate ?? consignor?.commission_rate
   if (Number(rate) === 0 || (rate == null && consignor?.term_type === 'fixed')) return 'Fixed net to consignor'
   return `${rate ?? 40}% gallery commission`
 }
 
-function termsSummary(consignor, works) {
+export function termsSummary(consignor, works) {
   const lines = []
   if (consignor?.sale_type) lines.push(SALE_TYPE[consignor.sale_type] || consignor.sale_type)
   if (consignor?.term_type === 'fixed') {

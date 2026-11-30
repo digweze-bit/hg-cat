@@ -57,7 +57,7 @@ export function sizeText(w) {
   return `${w.dimensions} ${w.dimension_unit === 'cm' ? 'cm' : 'in'}`
 }
 
-function resize(file, maxPx) {
+export function resizeImage(file, maxPx) {
   return new Promise((resolve, reject) => {
     const img = new Image()
     img.onload = () => {
@@ -75,9 +75,14 @@ function resize(file, maxPx) {
 
 // Uploads a stock-take photo at display size plus a thumbnail and full size,
 // so it can later become the artwork's catalogue image unchanged.
-export async function uploadStockPhoto(file, countId) {
-  const base = `stock-take/${countId}/${Date.now()}_${Math.random().toString(36).slice(2, 7)}`
-  const [display, thumb, full] = await Promise.all([resize(file, 600), resize(file, 150), resize(file, 1600)])
+export function uploadStockPhoto(file, countId) {
+  return uploadArtworkPhoto(file, `stock-take/${countId}`)
+}
+
+// Same three sizes as the catalogue, under any folder of the artwork-images bucket.
+export async function uploadArtworkPhoto(file, folder) {
+  const base = `${folder}/${Date.now()}_${Math.random().toString(36).slice(2, 7)}`
+  const [display, thumb, full] = await Promise.all([resizeImage(file, 600), resizeImage(file, 150), resizeImage(file, 1600)])
   const bucket = supabase.storage.from('artwork-images')
   const res = await Promise.all([
     bucket.upload(`${base}_display.jpg`, display, { contentType: 'image/jpeg' }),
