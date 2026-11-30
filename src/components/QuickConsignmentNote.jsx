@@ -7,7 +7,7 @@ import { supabase } from '../lib/supabase'
 import { useAuth } from './AuthProvider'
 import { cacheInvalidate } from '../lib/cache'
 import { auditLog } from '../lib/audit'
-import { resizeImage, uploadArtworkPhoto } from '../lib/stock'
+import { resizeImage, uploadArtworkPhoto, photoVariants } from '../lib/stock'
 import { DEFAULT_CONSIGNMENT_TERMS } from '../lib/consignmentNote'
 import { buildConsignmentNotePdf, fmtPrice } from '../lib/consignmentNotePdf'
 
@@ -58,14 +58,15 @@ export default function QuickConsignmentNote({ consignors, initialConsignorId = 
   const [terms, setTerms]         = useState(DEFAULT_CONSIGNMENT_TERMS.join('\n'))
   const [showTerms, setShowTerms] = useState(false)
   const [gallerySigMode, setGallerySigMode] = useState('stored') // stored | drawn
-  const [artists, setArtists]     = useState([])
+  const [artists, setArtists]     = useState([])    // [{ id, name }]
+  const [addToCatalogue, setAddToCatalogue] = useState(true)
   const [saving, setSaving]       = useState('')
   const [done, setDone]           = useState(null)  // { url, file, reference, name }
   const consignorPad = useRef(null)
   const galleryPad   = useRef(null)
 
   useEffect(() => {
-    supabase.from('artists').select('name').order('name').then(({ data }) => setArtists((data || []).map(a => a.name)))
+    supabase.from('artists').select('id,name').order('name').then(({ data }) => setArtists(data || []))
   }, [])
   useEffect(() => () => works.forEach(w => w.preview && URL.revokeObjectURL(w.preview)), []) // eslint-disable-line react-hooks/exhaustive-deps
 
@@ -137,7 +138,40 @@ export default function QuickConsignmentNote({ consignors, initialConsignorId = 
       if (!gallerySig) { const a = await import('../lib/assets'); gallerySig = a.SIG_B64 }
       const signer = profile?.full_name || ''
 
-      // 4. PDF
+      // 4. Catalogue — each work becomes a consigned artwork, hidden from the
+      //    website until staff check the details and publish it from Artworks
+      const created = []
+      if (addToCatalogue) {
+        setSaving('Adding works to catalogue…')
+        const artistByName = Object.fromEntries(artists.map(a => [a.name.trim().toLowerCase(), a.id]))
+        for (const w of prepared) {
+          const { data: code, error: codeErr } = await supabase.rpc('next_hg_code')
+          if (codeErr) throw codeErr
+          const artistId = artistByName[w.artist_name.trim().toLowerCase()] || null
+          const unmatched = w.artist_name.trim() && !artistId ? ` Artist "${w.artist_name.trim()}" is not in the artists list yet — link it.` : ''
+          const { data: aw, error: awErr } = await supabase.from('artworks').insert({
+            title: w.title.trim() || 'Untitled', artist_id: artistId,
+            year: w.year || null, medium: w.medium || null,
+            dimensions: w.dimensions || null, dimension_unit: w.dimension_unit,
+            ownership: c.type === 'Artist' ? 'artist_owned' : 'consignment',
+            consignor_name: c.name,
+            consignment_price: w.price ? Number(w.price) : null,
+            consignment_currency: w.currency,
+            commission_rate: c.term_type === 'fixed' ? 0 : Number(c.commission_rate ?? 40),
+            consignment_date: date,
+            availability: 'Available', visible: false, hg_code: code,
+            notes: `Consigned via note ${reference}.${w.notes ? ` Condition: ${w.notes}.` : ''}${unmatched}`,
+            ...(w.image_url ? photoVariants(w.image_url) : {}),
+          }).select('id,title,hg_code').single()
+          if (awErr) throw awErr
+          created.push(aw)
+          auditLog('artwork.created', { entityType: 'artwork', entityId: aw.id, entityLabel: aw.title, metadata: { via: `Consignment note ${reference}`, consignor: c.name } })
+        }
+        cacheInvalidate('artworks')
+        prepared.forEach((w, i) => { w.hg_code = created[i]?.hg_code })
+      }
+
+      // 5. PDF
       setSaving('Creating PDF…')
       const pdfWorks = prepared.map(w => ({
         ...w, dimensions: w.dimensions ? `${w.dimensions} ${w.dimension_unit}` : '',
@@ -168,7 +202,7 @@ export default function QuickConsignmentNote({ consignors, initialConsignorId = 
       if (formErr) throw formErr
 
       const { error: rowsErr } = await supabase.from('form_artworks').insert(prepared.map((w, i) => ({
-        form_id: form.id, sort_order: i, artwork_id: null,
+        form_id: form.id, sort_order: i, artwork_id: created[i]?.id || null, hg_code: created[i]?.hg_code || null,
         title: w.title || 'Untitled', artist_name: w.artist_name || null, year: w.year || null,
         medium: w.medium || null, dimensions: w.dimensions ? `${w.dimensions} ${w.dimension_unit}` : null,
         image_url: w.image_url || null, price: w.price ? fmtPrice(w.price, w.currency) : null, notes: w.notes || null,
@@ -183,7 +217,7 @@ export default function QuickConsignmentNote({ consignors, initialConsignorId = 
       await supabase.from('forms').update({ pdf_url: url, updated_at: new Date().toISOString() }).eq('id', form.id)
 
       auditLog('form.consignment_note', { entityType: 'form', entityId: form.id, entityLabel: reference, metadata: { consignor: c.name, works: prepared.length } })
-      setDone({ url, reference, name: c.name, phone: c.phone, file: new File([blob], fileName, { type: 'application/pdf' }) })
+      setDone({ url, reference, name: c.name, phone: c.phone, catalogued: created, file: new File([blob], fileName, { type: 'application/pdf' }) })
       onSaved?.()
     } catch (err) {
       alert('Could not create the note: ' + (err.message || err))
@@ -223,6 +257,7 @@ export default function QuickConsignmentNote({ consignors, initialConsignorId = 
         <div className="modal-body" style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
           <div style={{ fontSize: 13, color: 'var(--muted)', marginBottom: 6 }}>
             <strong style={{ color: 'var(--ink)' }}>{done.reference}</strong> for {done.name} is signed and saved under Forms.
+            {done.catalogued.length > 0 && <> {done.catalogued.length === 1 ? 'The work was' : `${done.catalogued.length} works were`} added to Artworks ({done.catalogued.map(a => a.hg_code).join(', ')}), hidden from the website until you publish {done.catalogued.length === 1 ? 'it' : 'them'}.</>}
           </div>
           <button className="btn btn-primary" onClick={share}>Share{'…'}</button>
           <button className="btn btn-outline" onClick={download}>Download PDF</button>
@@ -332,7 +367,7 @@ export default function QuickConsignmentNote({ consignors, initialConsignorId = 
           {/* ── Works ── */}
           <div>
             <div style={section}>Works ({works.length})</div>
-            <datalist id="qcn-artists">{artists.map(a => <option key={a} value={a} />)}</datalist>
+            <datalist id="qcn-artists">{artists.map(a => <option key={a.id} value={a.name} />)}</datalist>
             <div style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
               {works.map((w, i) => (
                 <div key={w.key} style={{ border: '1px solid var(--line)', borderRadius: 4, padding: 12, display: 'flex', gap: 12, flexWrap: 'wrap' }}>
@@ -388,6 +423,11 @@ export default function QuickConsignmentNote({ consignors, initialConsignorId = 
                 </div>
               ))}
               <button type="button" className="btn btn-outline btn-sm" style={{ alignSelf: 'flex-start' }} onClick={() => setWorks(ws => [...ws, blankWork()])}>+ Add another work</button>
+              <label style={{ display: 'flex', gap: 8, alignItems: 'flex-start', fontSize: 13, cursor: 'pointer' }}>
+                <input type="checkbox" style={{ width: 'auto', marginTop: 3 }} checked={addToCatalogue} onChange={e => setAddToCatalogue(e.target.checked)} />
+                <span>Add these works to the catalogue as consigned
+                  <span style={{ display: 'block', fontSize: 11, color: 'var(--muted)' }}>They get HG codes and show under this consignor; hidden from the website until you publish them in Artworks.</span></span>
+              </label>
             </div>
           </div>
 

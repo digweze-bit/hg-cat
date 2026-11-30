@@ -125,7 +125,7 @@ export async function buildConsignmentNotePdf({ consignor, works, terms, referen
     const textW = cw - (textX - m) - 42
     const lines = []
     const title = `${w.title || 'Untitled'}${w.year ? `, ${w.year}` : ''}`
-    const sub = [w.artist_name, [w.medium, w.dimensions].filter(Boolean).join('  ·  '), w.notes].filter(Boolean)
+    const sub = [w.artist_name, [w.medium, w.dimensions].filter(Boolean).join('  ·  '), w.notes, w.hg_code].filter(Boolean)
     font(10.5, 'bolditalic')
     const titleLines = doc.splitTextToSize(pdfText(title), textW)
     font(9, 'normal', MUTED)
