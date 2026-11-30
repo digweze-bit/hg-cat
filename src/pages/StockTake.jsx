@@ -2,7 +2,7 @@ import { useState, useEffect, useMemo } from 'react'
 import { useNavigate } from 'react-router-dom'
 import { supabase } from '../lib/supabase'
 import { cacheInvalidate } from '../lib/cache'
-import { LOCATIONS, LEGACY_LOCATIONS, COUNT_STATUS, ARTWORK_FIELDS, selectAll, sizeText, printTags, openPrintWindow, printTestSheet, loadNudge, saveNudge, TAG_SHEET, TAGS_PER_SHEET } from '../lib/stock'
+import { LOCATIONS, LEGACY_LOCATIONS, COUNT_STATUS, ARTWORK_FIELDS, selectAll, sizeText, printTags, openPrintWindow, printTestSheet, loadNudge, saveNudge, resetNudge, TAG_SHEET, TAGS_PER_SHEET } from '../lib/stock'
 
 // Stock take section: every count ever run (with its differences and how they
 // were resolved), starting a new count, and printing QR stock tags.
@@ -203,14 +203,20 @@ function TagAlignment() {
       <ol style={{ margin: '0 0 8px 18px', padding: 0 }}>
         <li>Print the test sheet on plain paper (Margins: None, Scale: 100%).</li>
         <li>Hold it against a sticker sheet up to the light.</li>
-        <li>If the boxes sit too far right or down, enter a minus number; too far left or up, a plus number. Then test again.</li>
+        <li>If the boxes get further off the stickers row by row, measure one sticker on the sheet with a ruler and enter its height and width.</li>
+        <li>If every box is off by the same amount, shift the whole layout: minus to move left or up, plus to move right or down. Then test again.</li>
       </ol>
       <div style={{ display: 'flex', gap: 12, alignItems: 'center', flexWrap: 'wrap' }}>
+        <label style={{ display: 'flex', gap: 6, alignItems: 'center' }}>Sticker height
+          <input className="form-input" type="number" step="0.1" min="15" max="30" style={{ width: 76 }} value={nudge.h} onChange={e => set('h', e.target.value)} /> mm</label>
+        <label style={{ display: 'flex', gap: 6, alignItems: 'center' }}>width
+          <input className="form-input" type="number" step="0.1" min="40" max="60" style={{ width: 76 }} value={nudge.w} onChange={e => set('w', e.target.value)} /> mm</label>
         <label style={{ display: 'flex', gap: 6, alignItems: 'center' }}>Move right
           <input className="form-input" type="number" step="0.5" style={{ width: 72 }} value={nudge.x} onChange={e => set('x', e.target.value)} /> mm</label>
         <label style={{ display: 'flex', gap: 6, alignItems: 'center' }}>Move down
           <input className="form-input" type="number" step="0.5" style={{ width: 72 }} value={nudge.y} onChange={e => set('y', e.target.value)} /> mm</label>
         <button className="btn btn-outline btn-sm" onClick={test}>Print test sheet</button>
+        <button className="btn btn-ghost btn-sm" onClick={() => { const n = resetNudge(); setNudge(n); saveNudge(n) }}>Reset</button>
         <button className="btn btn-ghost btn-sm" onClick={() => setOpen(false)}>Done</button>
       </div>
       {err && <div style={{ color: 'var(--red)', marginTop: 6 }}>{err}</div>}

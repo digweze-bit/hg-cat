@@ -107,27 +107,38 @@ const esc = s => String(s ?? '').replace(/&/g, '&amp;').replace(/</g, '&lt;').re
 export const TAG_SHEET = { cols: 4, rows: 14, w: 52.5, h: 297 / 14, pageW: 210, pageH: 297 }
 export const TAGS_PER_SHEET = TAG_SHEET.cols * TAG_SHEET.rows
 
-// Printers feed paper slightly off; staff can nudge the whole layout (mm) after
-// printing the test sheet. Kept per browser, since it belongs to that printer.
+// Printers feed paper slightly off, and real sticker sheets don't always match
+// their nominal size. After printing the test sheet staff can shift the whole
+// layout (x, y in mm) and set the measured sticker height/width, so the rows
+// stop drifting down the page. Kept per browser, since it belongs to that printer.
 const NUDGE_KEY = 'hgcat-tag-nudge'
+const DEFAULT_NUDGE = { x: 0, y: 0, h: Number(TAG_SHEET.h.toFixed(2)), w: TAG_SHEET.w }
+const num = (v, d) => { const n = Number(v); return Number.isFinite(n) && v !== '' && v != null ? n : d }
 export function loadNudge() {
-  try { const v = JSON.parse(localStorage.getItem(NUDGE_KEY)); return { x: Number(v?.x) || 0, y: Number(v?.y) || 0 } } catch { return { x: 0, y: 0 } }
+  try {
+    const v = JSON.parse(localStorage.getItem(NUDGE_KEY)) || {}
+    return { x: num(v.x, 0), y: num(v.y, 0), h: num(v.h, DEFAULT_NUDGE.h), w: num(v.w, DEFAULT_NUDGE.w) }
+  } catch { return { ...DEFAULT_NUDGE } }
 }
 export function saveNudge(n) {
-  try { localStorage.setItem(NUDGE_KEY, JSON.stringify({ x: Number(n.x) || 0, y: Number(n.y) || 0 })) } catch { /* private mode */ }
+  try { localStorage.setItem(NUDGE_KEY, JSON.stringify(n)) } catch { /* private mode */ }
 }
+export const resetNudge = () => ({ ...DEFAULT_NUDGE })
 
-function sheetCss({ x = 0, y = 0 } = {}) {
+function sheetCss(nudge = {}) {
   const S = TAG_SHEET
+  const x = num(nudge.x, 0), y = num(nudge.y, 0)
+  const h = Math.min(Math.max(num(nudge.h, DEFAULT_NUDGE.h), 15), 30)
+  const w = Math.min(Math.max(num(nudge.w, DEFAULT_NUDGE.w), 40), 60)
   return `@page{size:A4;margin:0}
 *{box-sizing:border-box;margin:0;padding:0}
 html,body{width:${S.pageW}mm}
 body{font-family:Arial,"Helvetica Neue",sans-serif;color:#000;-webkit-print-color-adjust:exact;print-color-adjust:exact}
 .sheet{position:relative;width:${S.pageW}mm;height:${S.pageH}mm;overflow:hidden;page-break-after:always;break-after:page}
 .sheet:last-child{page-break-after:auto;break-after:auto}
-.grid{position:absolute;left:${x}mm;top:${y}mm;display:grid;grid-template-columns:repeat(${S.cols},${S.w}mm);grid-template-rows:repeat(${S.rows},${S.h.toFixed(3)}mm)}
-.tag{display:flex;align-items:center;gap:1.6mm;padding:1.5mm 1.8mm;overflow:hidden}
-.qr{width:17.5mm;height:17.5mm;flex-shrink:0;image-rendering:pixelated}
+.grid{position:absolute;left:${x}mm;top:${y}mm;display:grid;grid-template-columns:repeat(${S.cols},${w}mm);grid-template-rows:repeat(${S.rows},${h}mm)}
+.tag{display:flex;align-items:center;gap:1.6mm;padding:2.5mm 2mm;overflow:hidden}
+.qr{width:14mm;height:14mm;flex-shrink:0;image-rendering:pixelated}
 .txt{min-width:0;flex:1;line-height:1.15;overflow:hidden}
 .code{font-size:9pt;font-weight:700;letter-spacing:.02em;white-space:nowrap}
 .artist{font-size:6.2pt;font-weight:700;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;margin-top:.4mm}
