@@ -90,6 +90,7 @@ export default function Consignors() {
     setModal(false)
     setSaving(false)
     if (editTarget) setSelected(s => s?.id === editTarget.id ? { ...s, ...payload } : s)
+    else setSelected(s => s?.orphan ? null : s)
   }
 
   async function del(c, e) {
@@ -101,10 +102,28 @@ export default function Consignors() {
     await load()
   }
 
-  const filtered = consignors.filter(c =>
+  // Names typed on consigned artworks that have no consignor record yet —
+  // listed too, so those works aren't invisible here
+  const known = new Set(consignors.map(c => c.name?.trim().toLowerCase()))
+  const orphans = Object.values(artworks.reduce((acc, w) => {
+    const name = w.consignor_name?.trim()
+    if (!name || known.has(name.toLowerCase())) return acc
+    const key = name.toLowerCase()
+    acc[key] = acc[key] || { id: `orphan:${key}`, name, orphan: true, type: w.ownership === 'artist_owned' ? 'Artist' : 'Collector', sale_type: w.ownership === 'artist_owned' ? 'primary' : 'secondary', term_type: Number(w.commission_rate) === 0 ? 'fixed' : 'commission', commission_rate: w.commission_rate ?? 40 }
+    return acc
+  }, {}))
+
+  const filtered = [...consignors, ...orphans].filter(c =>
     !search || c.name.toLowerCase().includes(search.toLowerCase()) ||
     c.type?.toLowerCase().includes(search.toLowerCase())
   )
+
+  function addFromOrphan(c, e) {
+    e?.stopPropagation()
+    setForm({ ...blank, name: c.name, type: c.type, sale_type: c.sale_type, term_type: c.term_type, commission_rate: c.commission_rate ?? 40 })
+    setEditTarget(null)
+    setModal(true)
+  }
 
   // Artworks for selected consignor \u2014 match by consignor_name (existing field on artworks)
   const consignorArtworks = selected
@@ -178,6 +197,7 @@ export default function Consignors() {
                 <div style={{minWidth:0}}>
                   <div style={{fontWeight:600, fontSize:14, marginBottom:3}}>{c.name}</div>
                   <div style={{display:'flex', gap:8, flexWrap:'wrap'}}>
+                    {c.orphan && <span style={{fontSize:11, color:'#b8862a', background:'#fef9ec', padding:'1px 7px', borderRadius:3}}>Not on file</span>}
                     <span style={{fontSize:11, color:'var(--muted)', background:'var(--surface-0,#f8f7f5)', padding:'1px 7px', borderRadius:3}}>{c.type||'Collector'}</span>
                     <span style={{fontSize:11, color:'var(--muted)'}}>{saleTypeLabel[c.sale_type]||'Secondary'}</span>
                     <span style={{fontSize:11, color:'var(--gold,#b8862a)', fontWeight:500}}>{termSummary(c)}</span>
@@ -187,8 +207,12 @@ export default function Consignors() {
                   </div>
                 </div>
                 <div style={{display:'flex', gap:6, flexShrink:0, marginLeft:12}}>
-                  <button className="btn btn-ghost btn-sm" onClick={e=>openEdit(c,e)}>Edit</button>
-                  <button className="btn btn-ghost btn-sm" style={{color:'var(--danger,#c0392b)'}} onClick={e=>del(c,e)}>{'\u2715'}</button>
+                  {c.orphan ? (
+                    <button className="btn btn-outline btn-sm" title="This name is on consigned artworks but has no consignor record" onClick={e=>addFromOrphan(c,e)}>+ Add record</button>
+                  ) : <>
+                    <button className="btn btn-ghost btn-sm" onClick={e=>openEdit(c,e)}>Edit</button>
+                    <button className="btn btn-ghost btn-sm" style={{color:'var(--danger,#c0392b)'}} onClick={e=>del(c,e)}>{'\u2715'}</button>
+                  </>}
                 </div>
               </div>
             )
@@ -205,7 +229,9 @@ export default function Consignors() {
               <div className="page-subtitle">{selected.type} {'\u00B7'} {saleTypeLabel[selected.sale_type]} {'\u00B7'} {termSummary(selected)}</div>
             </div>
             <div style={{display:'flex', gap:8}}>
-              <button className="btn btn-outline btn-sm" onClick={()=>openNote(selected)} disabled={!consignorArtworks.length}>Print consignment note</button>
+              {selected.orphan
+                ? <button className="btn btn-primary btn-sm" onClick={e=>addFromOrphan(selected,e)}>+ Add consignor record</button>
+                : <button className="btn btn-outline btn-sm" onClick={()=>openNote(selected)} disabled={!consignorArtworks.length}>Print consignment note</button>}
               <button className="btn btn-ghost btn-sm" onClick={()=>setSelected(null)}>{'\u2715'} Close</button>
             </div>
           </div>

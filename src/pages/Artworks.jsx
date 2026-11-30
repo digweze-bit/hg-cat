@@ -378,7 +378,17 @@ export default function Artworks() {
     setLoanees(data || [])
   }
 
-  useEffect(() => { load() }, [])
+  // Saved consignors: suggested in the consignor name field, and a consigned
+  // work whose consignor isn't on file gets a consignor record on save, so it
+  // shows on the Consignors page (which only lists consignor records).
+  const [consignorList, setConsignorList] = useState([])
+  async function reloadConsignors() {
+    const { data } = await supabase.from('consignors').select('id,name').order('name')
+    setConsignorList(data || [])
+    return data || []
+  }
+
+  useEffect(() => { load(); reloadConsignors() }, [])
 
   const artistMap = useMemo(() => Object.fromEntries(artists.map(a => [a.id, a])), [artists])
   const locations = useMemo(() => [...new Set(artworks.map(w => w.location).filter(Boolean))].sort(), [artworks])
@@ -502,6 +512,28 @@ export default function Artworks() {
               await reloadLoanees()
             }
           }
+        }
+      }
+
+      const consignorName = form.consignor_name?.trim()
+      if ((form.ownership === 'consignment' || form.ownership === 'artist_owned') && consignorName) {
+        const current = await reloadConsignors()
+        if (!current.some(c => c.name?.trim().toLowerCase() === consignorName.toLowerCase())) {
+          const contact = form.consignor_contact?.trim() || ''
+          const fixed = Number(form.commission_rate) === 0
+          const { error: consErr } = await supabase.from('consignors').insert({
+            name: consignorName,
+            type: form.ownership === 'artist_owned' ? 'Artist' : 'Collector',
+            email: contact.includes('@') ? contact : null,
+            phone: contact && !contact.includes('@') ? contact : null,
+            sale_type: form.ownership === 'artist_owned' ? 'primary' : 'secondary',
+            term_type: fixed ? 'fixed' : 'commission',
+            commission_rate: fixed ? null : Number(form.commission_rate ?? 40),
+            created_at: new Date().toISOString(), updated_at: new Date().toISOString(),
+          })
+          if (consErr) throw consErr
+          cacheInvalidate('consignors')
+          reloadConsignors()
         }
       }
 
@@ -1058,7 +1090,11 @@ export default function Artworks() {
                       <div className="form-row">
                         <div className="form-group">
                           <label className="form-label">{form.ownership==='artist_owned' ? 'Artist name' : 'Consignor name'}</label>
-                          <input className="form-input" value={form.consignor_name||''} onChange={e=>setForm(f=>({...f,consignor_name:e.target.value}))} placeholder={form.ownership==='artist_owned' ? 'Auto-filled from artist' : "Owner's name"} />
+                          <input className="form-input" list="aw-consignors" value={form.consignor_name||''} onChange={e=>setForm(f=>({...f,consignor_name:e.target.value}))} placeholder={form.ownership==='artist_owned' ? 'Auto-filled from artist' : "Owner's name"} />
+                          <datalist id="aw-consignors">{consignorList.map(c => <option key={c.id} value={c.name} />)}</datalist>
+                          {form.consignor_name?.trim() && !consignorList.some(c => c.name?.trim().toLowerCase() === form.consignor_name.trim().toLowerCase()) && (
+                            <div style={{ fontSize:10, color:'var(--amber)', marginTop:4 }}>New consignor {'—'} will be added to Consignors on save</div>
+                          )}
                         </div>
                         <div className="form-group">
                           <label className="form-label">Consignor contact</label>
