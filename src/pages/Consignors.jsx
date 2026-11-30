@@ -102,14 +102,15 @@ export default function Consignors() {
     await load()
   }
 
-  // Names typed on consigned artworks that have no consignor record yet —
-  // listed too, so those works aren't invisible here
+  // Names typed on secondary-market consigned artworks that have no consignor
+  // record yet — listed too, so those works aren't invisible here. Artist
+  // consignments (artist_owned) are not consignors and stay off this page.
   const known = new Set(consignors.map(c => c.name?.trim().toLowerCase()))
   const orphans = Object.values(artworks.reduce((acc, w) => {
     const name = w.consignor_name?.trim()
-    if (!name || known.has(name.toLowerCase())) return acc
+    if (w.ownership !== 'consignment' || !name || known.has(name.toLowerCase())) return acc
     const key = name.toLowerCase()
-    acc[key] = acc[key] || { id: `orphan:${key}`, name, orphan: true, type: w.ownership === 'artist_owned' ? 'Artist' : 'Collector', sale_type: w.ownership === 'artist_owned' ? 'primary' : 'secondary', term_type: Number(w.commission_rate) === 0 ? 'fixed' : 'commission', commission_rate: w.commission_rate ?? 40 }
+    acc[key] = acc[key] || { id: `orphan:${key}`, name, orphan: true, type: 'Collector', sale_type: 'secondary', term_type: Number(w.commission_rate) === 0 ? 'fixed' : 'commission', commission_rate: w.commission_rate ?? 40 }
     return acc
   }, {}))
 

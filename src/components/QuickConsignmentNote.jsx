@@ -11,7 +11,8 @@ import { resizeImage, uploadArtworkPhoto, photoVariants } from '../lib/stock'
 import { DEFAULT_CONSIGNMENT_TERMS } from '../lib/consignmentNote'
 import { buildConsignmentNotePdf, fmtPrice } from '../lib/consignmentNotePdf'
 
-const CONSIGNOR_TYPES = ['Artist', 'Estate', 'Collector', 'Dealer', 'Institution', 'Other']
+// Secondary-market consignors only; artists consigning their own work are handled in Artworks
+const CONSIGNOR_TYPES = ['Collector', 'Estate', 'Dealer', 'Institution', 'Other']
 const CURRENCIES = ['NGN', 'USD', 'GBP', 'EUR']
 const today = () => new Date().toISOString().slice(0, 10)
 const blankConsignor = { name: '', type: 'Collector', email: '', phone: '', address: '', sale_type: 'secondary', term_type: 'commission', commission_rate: 40, fixed_amount: '' }
@@ -153,7 +154,7 @@ export default function QuickConsignmentNote({ consignors, initialConsignorId = 
             title: w.title.trim() || 'Untitled', artist_id: artistId,
             year: w.year || null, medium: w.medium || null,
             dimensions: w.dimensions || null, dimension_unit: w.dimension_unit,
-            ownership: c.type === 'Artist' ? 'artist_owned' : 'consignment',
+            ownership: 'consignment',
             consignor_name: c.name,
             consignment_price: w.price ? Number(w.price) : null,
             consignment_currency: w.currency,

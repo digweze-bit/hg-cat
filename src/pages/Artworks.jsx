@@ -516,17 +516,18 @@ export default function Artworks() {
       }
 
       const consignorName = form.consignor_name?.trim()
-      if ((form.ownership === 'consignment' || form.ownership === 'artist_owned') && consignorName) {
+      // Secondary-market consignments only — an artist consigning their own work isn't a consignor record
+      if (form.ownership === 'consignment' && consignorName) {
         const current = await reloadConsignors()
         if (!current.some(c => c.name?.trim().toLowerCase() === consignorName.toLowerCase())) {
           const contact = form.consignor_contact?.trim() || ''
           const fixed = Number(form.commission_rate) === 0
           const { error: consErr } = await supabase.from('consignors').insert({
             name: consignorName,
-            type: form.ownership === 'artist_owned' ? 'Artist' : 'Collector',
+            type: 'Collector',
             email: contact.includes('@') ? contact : null,
             phone: contact && !contact.includes('@') ? contact : null,
-            sale_type: form.ownership === 'artist_owned' ? 'primary' : 'secondary',
+            sale_type: 'secondary',
             term_type: fixed ? 'fixed' : 'commission',
             commission_rate: fixed ? null : Number(form.commission_rate ?? 40),
             created_at: new Date().toISOString(), updated_at: new Date().toISOString(),
@@ -1092,7 +1093,7 @@ export default function Artworks() {
                           <label className="form-label">{form.ownership==='artist_owned' ? 'Artist name' : 'Consignor name'}</label>
                           <input className="form-input" list="aw-consignors" value={form.consignor_name||''} onChange={e=>setForm(f=>({...f,consignor_name:e.target.value}))} placeholder={form.ownership==='artist_owned' ? 'Auto-filled from artist' : "Owner's name"} />
                           <datalist id="aw-consignors">{consignorList.map(c => <option key={c.id} value={c.name} />)}</datalist>
-                          {form.consignor_name?.trim() && !consignorList.some(c => c.name?.trim().toLowerCase() === form.consignor_name.trim().toLowerCase()) && (
+                          {form.ownership === 'consignment' && form.consignor_name?.trim() && !consignorList.some(c => c.name?.trim().toLowerCase() === form.consignor_name.trim().toLowerCase()) && (
                             <div style={{ fontSize:10, color:'var(--amber)', marginTop:4 }}>New consignor {'—'} will be added to Consignors on save</div>
                           )}
                         </div>
