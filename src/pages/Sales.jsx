@@ -1811,7 +1811,72 @@ function InvoiceDetail({ invoice: inv, clients, rates, userId, onClose, onSave, 
     setTimeout(() => { w.print() }, 600)
   }
 
-  async function downloadInvoicePDF() {
+  // Build the PDF, upload it to the public form-pdfs bucket and return its link + a File for sharing
+  async function createInvoicePDFLink() {
+    const pdf = await renderInvoicePDF()
+    const blob = pdf.output('blob')
+    const filename = `${inv.invoice_number}.pdf`.replace(/[\\/:*?"<>|]/g, '')
+    const path = `invoices/${inv.id}/${inv.invoice_number.replace(/[^\w.-]/g, '_')}-${Date.now()}.pdf`
+    const { error } = await supabase.storage.from('form-pdfs').upload(path, blob, { contentType: 'application/pdf' })
+    if (error) throw error
+    const url = supabase.storage.from('form-pdfs').getPublicUrl(path).data.publicUrl
+    return { url, filename, file: new File([blob], filename, { type: 'application/pdf' }) }
+  }
+
+  const [sendMenuOpen, setSendMenuOpen] = useState(false)
+  const [sending, setSending] = useState('')
+  const [emailDraft, setEmailDraft] = useState(null) // { to, url, file }
+
+  function invoiceMessage(url) {
+    const greeting = client?.name ? `Dear ${client.name},` : 'Hello,'
+    return `${greeting}\n\nPlease find your invoice ${inv.invoice_number} from Hourglass Gallery here:\n${url}\n\nKind regards,\nHourglass Gallery`
+  }
+
+  async function sendByEmail() {
+    setSendMenuOpen(false)
+    if (!itemsLoaded) { alert('Invoice is still loading — please wait a moment and try again'); return }
+    setSending('Creating PDF…')
+    try {
+      const { url, file } = await createInvoicePDFLink()
+      setEmailDraft({ to: client?.email || '', url, file })
+    } catch (err) {
+      alert('Could not create the invoice PDF: ' + (err.message || err))
+    } finally { setSending('') }
+  }
+
+  function openEmailDraft() {
+    const { to, url, file } = emailDraft
+    // mailto can't carry attachments: the link is in the body, and the PDF is downloaded so it can be attached too
+    const a = document.createElement('a')
+    a.href = URL.createObjectURL(file); a.download = file.name
+    document.body.appendChild(a); a.click(); a.remove()
+    setTimeout(() => URL.revokeObjectURL(a.href), 2000)
+    const subject = `Invoice ${inv.invoice_number} — Hourglass Gallery`
+    window.location.href = `mailto:${encodeURIComponent(to.trim())}?subject=${encodeURIComponent(subject)}&body=${encodeURIComponent(invoiceMessage(url))}`
+    setEmailDraft(null)
+  }
+
+  async function sendByWhatsApp() {
+    setSendMenuOpen(false)
+    if (!itemsLoaded) { alert('Invoice is still loading — please wait a moment and try again'); return }
+    // Open the tab now (while still inside the click) so it isn't blocked as a popup
+    const w = window.open('', '_blank')
+    if (w) w.document.write('<html><body style="font-family:sans-serif;padding:40px;color:#888">Creating invoice PDF…</body></html>')
+    setSending('Creating PDF…')
+    try {
+      const { url } = await createInvoicePDFLink()
+      let phone = (client?.phone_mobile || client?.phone || '').replace(/\D/g, '')
+      if (phone.startsWith('0')) phone = '234' + phone.slice(1)
+      const waUrl = `https://wa.me/${phone}?text=${encodeURIComponent(invoiceMessage(url))}`
+      if (w) w.location.href = waUrl
+      else window.open(waUrl, '_blank')
+    } catch (err) {
+      if (w) w.close()
+      alert('Could not create the invoice PDF: ' + (err.message || err))
+    } finally { setSending('') }
+  }
+
+  async function renderInvoicePDF() {
     let logoB64 = null
     try { const assets = await import('../lib/assets'); logoB64 = assets.LOGO_SMALL_B64 || assets.LOGO_B64 } catch(_) {}
     const html = await buildInvoiceHTML(inv, client, items, payments, logoB64, selectedBank)
@@ -1845,18 +1910,7 @@ function InvoiceDetail({ invoice: inv, clients, rates, userId, onClose, onSave, 
       heightLeft -= pageHeight
     }
     document.body.removeChild(iframe)
-    const filename = `${inv.invoice_number}.pdf`
-    pdf.save(filename)
-    return filename
-  }
-
-  async function sendInvoiceWhatsApp() {
-    const filename = await downloadInvoicePDF()
-    await new Promise(res => setTimeout(res, 400))
-    const phone = (client?.phone_mobile || client?.phone || '').replace(/\D/g, '')
-    const msg = `Hi ${client?.name || ''}, please find attached your invoice ${inv.invoice_number} from Hourglass Gallery. The PDF (${filename}) has just downloaded to your device — please attach it here.`
-    const url = phone ? `https://wa.me/${phone}?text=${encodeURIComponent(msg)}` : `https://wa.me/?text=${encodeURIComponent(msg)}`
-    window.open(url, '_blank')
+    return pdf
   }
 
   return (
@@ -1873,7 +1927,20 @@ function InvoiceDetail({ invoice: inv, clients, rates, userId, onClose, onSave, 
           <div style={{ display:'flex', gap:8 }}>
             <button className="btn btn-outline btn-sm" onClick={() => { onClose(); setTimeout(() => onEdit && onEdit(inv), 50) }}>Edit</button>
             <button className="btn btn-outline btn-sm" onClick={() => requestAnimationFrame(printInvoice)}>Print / PDF</button>
-            <button className="btn btn-outline btn-sm" style={{ background:'#25D366', color:'#fff', border:'none' }} onClick={sendInvoiceWhatsApp}>WhatsApp</button>
+            <div style={{ position:'relative' }}>
+              <button className="btn btn-primary btn-sm" disabled={!!sending} onClick={() => setSendMenuOpen(o => !o)}>
+                {sending || 'Send ▾'}
+              </button>
+              {sendMenuOpen && (
+                <>
+                  <div style={{ position:'fixed', inset:0, zIndex:10 }} onClick={() => setSendMenuOpen(false)} />
+                  <div style={{ position:'absolute', right:0, top:'calc(100% + 4px)', zIndex:11, background:'var(--surface,#fff)', border:'1px solid var(--line)', borderRadius:3, boxShadow:'0 4px 14px rgba(0,0,0,.12)', minWidth:150, padding:4 }}>
+                    <button className="btn btn-ghost btn-sm" style={{ width:'100%', justifyContent:'flex-start' }} onClick={sendByEmail}>Email</button>
+                    <button className="btn btn-ghost btn-sm" style={{ width:'100%', justifyContent:'flex-start' }} onClick={sendByWhatsApp}>WhatsApp</button>
+                  </div>
+                </>
+              )}
+            </div>
             {true && (
               <button className="btn btn-ghost btn-sm" style={{ color:'var(--red,#c0392b)' }}
                 onClick={async () => {
@@ -1891,8 +1958,14 @@ function InvoiceDetail({ invoice: inv, clients, rates, userId, onClose, onSave, 
           <div>
             <div style={{ fontSize:11, textTransform:'uppercase', letterSpacing:'.08em', color:'var(--muted)', marginBottom:10 }}>Line items</div>
             {items.map(it => (
-              <div key={it.id} style={{ display:'flex', justifyContent:'space-between', padding:'10px 0', borderBottom:'1px solid var(--line-soft)' }}>
-                <div>
+              <div key={it.id} style={{ display:'flex', justifyContent:'space-between', gap:12, padding:'10px 0', borderBottom:'1px solid var(--line-soft)' }}>
+                {(it.item_type === 'artwork' || !it.item_type || it.thumbnail_url || it.image_url || it.cover_url) && (
+                  (it.thumbnail_url || it.image_url || it.cover_url)
+                    ? <img src={it.thumbnail_url || it.image_url || it.cover_url} alt="" loading="lazy" decoding="async"
+                        style={{ width:52, height:52, objectFit:'cover', borderRadius:2, border:'1px solid var(--line)', flexShrink:0 }} />
+                    : <div style={{ width:52, height:52, background:'var(--parchment)', borderRadius:2, flexShrink:0 }} />
+                )}
+                <div style={{ flex:1, minWidth:0 }}>
                   <div style={{ fontWeight:500 }}>{it.title}</div>
                   <div style={{ fontSize:12, color:'var(--muted)' }}>{it.artist_name} {'\u00B7'} {it.year} {'\u00B7'} {it.medium}</div>
                   {it.ownership === 'consignment' && it.commission_rate && (
@@ -2097,6 +2170,32 @@ function InvoiceDetail({ invoice: inv, clients, rates, userId, onClose, onSave, 
           </div>
         </div>
       </div>
+      {emailDraft && (
+        <div className="modal-overlay" style={{ zIndex:1100 }}>
+          <div className="modal" style={{ maxWidth:440 }}>
+            <div className="modal-header">
+              <div className="modal-title">Email invoice {inv.invoice_number}</div>
+              <button className="btn btn-ghost btn-icon" onClick={() => setEmailDraft(null)}>{'✕'}</button>
+            </div>
+            <div className="modal-body" style={{ display:'flex', flexDirection:'column', gap:10 }}>
+              <div className="form-group">
+                <label className="form-label">To</label>
+                <input className="form-input" type="email" autoFocus value={emailDraft.to}
+                  onChange={e => setEmailDraft(d => ({ ...d, to: e.target.value }))}
+                  placeholder="client@example.com" />
+              </div>
+              <div style={{ fontSize:12, color:'var(--muted)' }}>
+                The PDF is ready. Your email app opens with a link to it in the message, and the PDF downloads so you can attach it as well.
+              </div>
+              <a href={emailDraft.url} target="_blank" rel="noopener noreferrer" style={{ fontSize:12 }}>Preview PDF</a>
+            </div>
+            <div className="modal-footer">
+              <button className="btn btn-outline" onClick={() => setEmailDraft(null)}>Cancel</button>
+              <button className="btn btn-primary" onClick={openEmailDraft}>Open email</button>
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   )
 }
