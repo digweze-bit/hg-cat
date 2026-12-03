@@ -34,5 +34,7 @@ export default function Thumb({ src, fallbacks = [], style, alt = '', ...rest })
     }
   }
 
-  return <img key={url} src={url} alt={alt} style={style} onError={onError} {...rest} />
+  // crossOrigin gives the service worker a real status code, so it caches only
+  // successful loads (opaque responses hide failures).
+  return <img key={url} src={url} alt={alt} style={style} crossOrigin="anonymous" onError={onError} {...rest} />
 }

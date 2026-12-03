@@ -17,6 +17,10 @@ window.addEventListener('vite:preloadError', (event) => {
   window.location.reload()
 })
 
+// The old image cache stored failed (opaque) responses and kept serving them as
+// broken thumbnails. It has been replaced by supabase-storage-v2; drop it.
+if ('caches' in window) caches.delete('supabase-storage').catch(() => {})
+
 ReactDOM.createRoot(document.getElementById('root')).render(
   <React.StrictMode>
     <App />

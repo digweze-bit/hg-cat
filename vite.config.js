@@ -49,15 +49,19 @@ export default defineConfig({
           },
           {
             // Supabase storage — artwork images, COA PDFs etc
+            // Only real 200s are cached. Plain <img> loads are opaque (status 0),
+            // which hides failures: a failed load was being cached and served
+            // forever. <Thumb> loads with crossOrigin so its images get a real
+            // status and are cached; other opaque loads fall through to the network.
             urlPattern: /^https:\/\/gmukkxnxyvmywgrbkwnr\.supabase\.co\/storage\/.*/i,
             handler: 'CacheFirst',
             options: {
-              cacheName: 'supabase-storage',
+              cacheName: 'supabase-storage-v2',
               expiration: {
                 maxEntries: 500,
                 maxAgeSeconds: 60 * 60 * 24 * 7, // 7 days
               },
-              cacheableResponse: { statuses: [0, 200] },
+              cacheableResponse: { statuses: [200] },
             },
           },
           {
