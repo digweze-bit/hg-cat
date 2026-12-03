@@ -1,4 +1,5 @@
 import { useMemo, useState } from 'react'
+import { printMediaWeek } from '../lib/mediaWeekPrint'
 
 // The posting rhythm: each rule says which house posts to which channel on
 // which weekdays. Slots are worked out from the rules; a tick records what
@@ -177,6 +178,51 @@ export function ScheduleView({
     ? fmtRange(from, to)
     : `${MONTHS[fromKey(anchor).getMonth()]} ${fromKey(anchor).getFullYear()}`
   const inMonth = k => mode === 'week' || k.slice(0, 7) === anchor.slice(0, 7)
+
+  // The week on screen; in month view, this week if it falls in the month, else its first week.
+  function printWeek() {
+    const ws = mode === 'week' ? from
+      : today.slice(0, 7) === anchor.slice(0, 7) ? weekStart(today) : weekStart(monthStart(anchor))
+    const we = addDays(ws, 6)
+    const wkSlots = buildSlots(scopedRules, tickMap, ws, we)
+    const order = id => brands.findIndex(b => b.id === id)
+    const chOrder = id => SCHEDULE_CHANNELS.findIndex(c => c.id === id)
+    const days = daysBetween(ws, we).map(k => {
+      const d = fromKey(k)
+      const items = wkSlots.filter(s => s.date === k)
+        .sort((a, b) => order(a.rule.brand) - order(b.rule.brand) || chOrder(a.rule.channel) - chOrder(b.rule.channel))
+        .map(s => {
+          const b = brandOf(s.rule.brand)
+          const e = slotEntries(s, entries)[0]
+          const a = e?.assets?.[0]
+          const res = s.tick?.results
+          return {
+            houseShort: short(b), accent: b.accent, channel: schedChannelOf(s.rule.channel).label,
+            state: slotState(s, today), title: e?.title || '',
+            thumb: a ? (a.thumb_url || (a.media_type === 'image' ? a.url : '')) : '',
+            note: s.tick?.note || '',
+            results: res ? `${fmtN(audienceOf(s.rule.channel, res))} ${s.rule.channel === 'newsletter' ? 'opens' : 'reach'}${num(res.enquiries) ? `, ${res.enquiries} enq.` : ''}` : '',
+          }
+        })
+      return { label: `${DAY_LABELS[(d.getDay() + 6) % 7]} <b>${d.getDate()} ${MONTHS[d.getMonth()].slice(0, 3)}</b>`, items }
+    })
+    const shown = brand === 'all' ? brands : brands.filter(b => b.id === brand)
+    printMediaWeek({
+      title: `Week of ${fmtRange(ws, we)}`,
+      scope: brand === 'all' ? 'All three houses' : brandOf(brand).label,
+      days,
+      themes: themesFor(themes, ws, brand).map(t => ({
+        who: t.brand === 'all' ? (brand === 'all' ? 'All houses' : '') : brandOf(t.brand).label,
+        theme: t.theme, brief: t.brief || '',
+      })),
+      totals: shown.map(b => {
+        const mine = wkSlots.filter(s => s.scheduled && s.rule.brand === b.id)
+        return { label: b.label, accent: b.accent,
+                 posts: mine.filter(s => s.rule.task === 'post').length,
+                 checks: mine.filter(s => s.rule.task === 'check').length }
+      }),
+    })
+  }
   const tbd = scopedRules.filter(r => !r.ends_on && !(r.weekdays || []).length)
 
   return (
@@ -210,7 +256,11 @@ export function ScheduleView({
               onClick={() => setMode(m)}>{m === 'week' ? 'Week' : 'Month'}</button>
           ))}
         </div>
-        <button className="btn btn-outline btn-sm" style={{ marginLeft:'auto' }} onClick={onOpenThemes}>
+        <button className="btn btn-outline btn-sm" style={{ marginLeft:'auto' }} onClick={printWeek}
+          title="Print this week, or save it as a PDF to send">
+          {'⎙'} Print week
+        </button>
+        <button className="btn btn-outline btn-sm" onClick={onOpenThemes}>
           {'◇'} Weekly themes
         </button>
         <button className="btn btn-outline btn-sm" onClick={onOpenSettings}>
