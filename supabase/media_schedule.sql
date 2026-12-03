@@ -74,14 +74,17 @@ create policy "Staff manage media prefs" on public.media_prefs for all to authen
 -- Starting rhythm (Dec 2026). Only seeded when no rules exist yet.
 insert into public.media_schedule_rules (brand, channel, task, weekdays, starts_on, notes)
 select * from (values
-  ('hourglass',  'instagram',  'post',  '{1,3,5}'::smallint[], date '2026-12-01', null),
-  ('picturebox', 'instagram',  'post',  '{1,3,5}'::smallint[], date '2026-12-01', null),
-  ('adire',      'instagram',  'post',  '{2,4}'::smallint[],   date '2026-12-01', null),
-  ('hourglass',  'blog',       'post',  '{3}'::smallint[],     date '2026-12-01', null),
-  ('picturebox', 'blog',       'post',  '{3}'::smallint[],     date '2026-12-01', null),
-  ('hourglass',  'newsletter', 'post',  '{3}'::smallint[],     date '2026-12-01', null),
-  ('hourglass',  'tiktok',     'post',  '{6}'::smallint[],     date '2026-12-01', null),
-  ('picturebox', 'tiktok',     'post',  '{6}'::smallint[],     date '2026-12-01', null),
+  -- Post lines as revised 3 Dec 2026.
+  ('hourglass',  'instagram',  'post',  '{1,3,6}'::smallint[], date '2026-12-03', null),
+  ('hourglass',  'tiktok',     'post',  '{2,4}'::smallint[],   date '2026-12-03', null),
+  ('hourglass',  'blog',       'post',  '{3}'::smallint[],     date '2026-12-03', null),
+  ('hourglass',  'newsletter', 'post',  '{3}'::smallint[],     date '2026-12-03', null),
+  ('picturebox', 'instagram',  'post',  '{1,2,4}'::smallint[], date '2026-12-03', null),
+  ('picturebox', 'tiktok',     'post',  '{5}'::smallint[],     date '2026-12-03', null),
+  ('picturebox', 'blog',       'post',  '{3}'::smallint[],     date '2026-12-03', null),
+  ('adire',      'instagram',  'post',  '{1,2,3}'::smallint[], date '2026-12-03', null),
+  ('adire',      'tiktok',     'post',  '{5,6}'::smallint[],   date '2026-12-03', null),
+  ('adire',      'blog',       'post',  '{4}'::smallint[],     date '2026-12-03', null),
   ('hourglass',  'wordpress',  'check', '{5}'::smallint[],     date '2026-12-01', 'New additions up, sold works marked'),
   ('adire',      'wordpress',  'check', '{5}'::smallint[],     date '2026-12-01', 'New additions up, sold works marked'),
   ('hourglass',  'artsy',      'check', '{5}'::smallint[],     date '2026-12-01', 'New additions up, sold works marked'),

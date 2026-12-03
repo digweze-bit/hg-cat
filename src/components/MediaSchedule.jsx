@@ -286,6 +286,7 @@ export function ScheduleView({
                       entries={slotEntries(s, entries)} brandOf={brandOf} showBrand={brand === 'all'}
                       today={today} Thumb={Thumb}
                       onToggle={() => onTick(s, s.tick?.state === 'done' ? null : 'done')}
+                      onNote={n => onTick(s, s.tick?.state || 'planned', n)}
                       onOpen={() => setOpen(s)} />
                   ))}
                 </div>
@@ -341,12 +342,27 @@ function Stat({ n, label, color }) {
   )
 }
 
-function SlotChip({ slot, entries, brandOf, showBrand, today, compact, Thumb, onToggle, onOpen }) {
+function SlotChip({ slot, entries, brandOf, showBrand, today, compact, Thumb, onToggle, onOpen, onNote }) {
   const b = brandOf(slot.rule.brand)
   const ch = schedChannelOf(slot.rule.channel)
   const st = slotState(slot, today)
   const done = st === 'done' || st === 'extra'
   const first = entries[0]
+  const note = slot.tick?.note || ''
+  const [editing, setEditing] = useState(false)
+  const [draft, setDraft] = useState(note)
+  const [saving, setSaving] = useState(false)
+
+  function startEdit(e) { e.stopPropagation(); setDraft(note); setEditing(true) }
+  async function commit() {
+    if (saving) return
+    const next = draft.trim()
+    if (next === note) { setEditing(false); return }
+    setSaving(true)
+    try { await onNote(next) } finally { setSaving(false); setEditing(false) }
+  }
+  const quick = text => setDraft(d => d.trim() ? `${d.trim()} · ${text}` : text)
+
   return (
     <div style={{ display:'flex', gap:6, alignItems:'flex-start', marginBottom:4, padding:'4px 5px',
                   borderRadius:3, background: done ? '#f1f7f2' : 'var(--parchment)',
@@ -368,8 +384,53 @@ function SlotChip({ slot, entries, brandOf, showBrand, today, compact, Thumb, on
           <div style={{ fontSize:10, color: STATE_STYLE[st].color, marginTop:1 }}>
             {STATE_STYLE[st].label}
             {slot.tick?.results ? ` · ${fmtN(audienceOf(slot.rule.channel, slot.tick.results))} ${slot.rule.channel === 'newsletter' ? 'opens' : 'reach'}${num(slot.tick.results.enquiries) ? `, ${slot.tick.results.enquiries} enq.` : ''}` : ''}
-            {slot.tick?.note ? ` · ${slot.tick.note}` : ''}
           </div>
+        )}
+
+        {/* note, written straight into the box */}
+        {!compact && !editing && note && (
+          <div onClick={startEdit} title="Edit note"
+            style={{ fontSize:10, lineHeight:1.35, color:'var(--ink)', marginTop:3, padding:'3px 5px',
+                     background:'rgba(255,255,255,.7)', borderRadius:2, whiteSpace:'pre-wrap', cursor:'text' }}>
+            {'✎'} {note}
+          </div>
+        )}
+        {!compact && !editing && !note && (
+          <button onClick={startEdit}
+            style={{ border:'none', background:'none', padding:0, marginTop:2, fontSize:10, cursor:'pointer',
+                     color:'var(--muted)', fontFamily:'inherit' }}>
+            {'✎'} add note
+          </button>
+        )}
+        {!compact && editing && (
+          <div onClick={e => e.stopPropagation()} style={{ marginTop:3, cursor:'default' }}>
+            <textarea autoFocus rows={2} value={draft} disabled={saving}
+              onChange={e => setDraft(e.target.value)}
+              onKeyDown={e => {
+                if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); commit() }
+                if (e.key === 'Escape') { setEditing(false); setDraft(note) }
+              }}
+              placeholder="e.g. went out a day early"
+              style={{ width:'100%', fontSize:11, padding:'4px 5px', border:'1px solid var(--line)', borderRadius:2,
+                       fontFamily:'inherit', resize:'vertical', boxSizing:'border-box' }} />
+            <div style={{ display:'flex', gap:4, flexWrap:'wrap', alignItems:'center', marginTop:2 }}>
+              {['Done early', 'Done late', 'Rescheduled'].map(q => (
+                <button key={q} onMouseDown={e => e.preventDefault()} onClick={() => quick(q)}
+                  style={{ fontSize:9, padding:'1px 5px', borderRadius:2, border:'1px solid var(--line)',
+                           background:'var(--white)', color:'var(--muted)', cursor:'pointer', fontFamily:'inherit' }}>
+                  {q}
+                </button>
+              ))}
+              <button onClick={commit} disabled={saving}
+                style={{ marginLeft:'auto', fontSize:10, padding:'1px 7px', borderRadius:2, border:'none',
+                         background:'var(--ink)', color:'#fff', cursor:'pointer', fontFamily:'inherit' }}>
+                {saving ? '…' : 'Save'}
+              </button>
+            </div>
+          </div>
+        )}
+        {compact && note && (
+          <span title={note} style={{ fontSize:9, color:'var(--muted)', marginRight:4 }}>{'✎'} note</span>
         )}
         {!compact && first && (
           <div style={{ display:'flex', gap:5, alignItems:'center', marginTop:4 }}>

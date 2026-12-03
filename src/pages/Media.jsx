@@ -37,6 +37,9 @@ const STATUSES = [
 ]
 const statusOf = id => STATUSES.find(s => s.id === id) || STATUSES[0]
 
+const SCHEDULE_VIEWS = ['schedule', 'report']
+const STORAGE_VIEWS  = ['social', 'newsletter', 'calendar']
+
 const WEEKDAYS = ['Mon','Tue','Wed','Thu','Fri','Sat','Sun']
 const MONTHS = ['January','February','March','April','May','June',
                 'July','August','September','October','November','December']
@@ -201,7 +204,17 @@ export default function Media() {
   const [loadError, setLoadError] = useState(null)
 
   const [brand, setBrand]   = useState('hourglass')   // brand id | 'all'
-  const [view, setView]     = useState('schedule')    // 'schedule' | 'report' | 'social' | 'newsletter' | 'calendar'
+  // Two sections: Schedule (calendar, report) and Storage (social, newsletter,
+  // release dates). Each remembers the last view it was on.
+  const [view, setViewRaw] = useState(() => {
+    const v = localStorage.getItem('media-view')
+    return [...SCHEDULE_VIEWS, ...STORAGE_VIEWS].includes(v) ? v : 'schedule'
+  })
+  const setView = v => { setViewRaw(v); localStorage.setItem('media-view', v)
+    localStorage.setItem(SCHEDULE_VIEWS.includes(v) ? 'media-view-schedule' : 'media-view-storage', v) }
+  const goSection = s => setView(s === 'schedule'
+    ? (localStorage.getItem('media-view-schedule') || 'schedule')
+    : (localStorage.getItem('media-view-storage') || 'social'))
   const [search, setSearch] = useState('')
   const [filterChannel, setFilterChannel] = useState('')
   const [filterStatus, setFilterStatus]   = useState('')
@@ -844,6 +857,25 @@ export default function Media() {
         </div>
       )}
 
+      {/* ---- section switch: Schedule | Storage ---- */}
+      <div style={{ display:'inline-flex', border:'1px solid var(--ink)', borderRadius:4, overflow:'hidden',
+                    marginBottom:16 }}>
+        {[
+          { id:'schedule', label:'Schedule', sub:'Calendar, ticks and report', views:SCHEDULE_VIEWS },
+          { id:'storage',  label:'Storage',  sub:`${scoped.length} posts and newsletters stored`, views:STORAGE_VIEWS },
+        ].map(s => {
+          const on = s.views.includes(view)
+          return (
+            <button key={s.id} onClick={() => !on && goSection(s.id)}
+              style={{ padding:'9px 22px', border:'none', cursor:'pointer', fontFamily:'inherit', textAlign:'left',
+                       background: on ? 'var(--ink)' : 'var(--white)', color: on ? '#fff' : 'var(--ink)' }}>
+              <div style={{ fontSize:14, fontWeight:600 }}>{s.label}</div>
+              <div style={{ fontSize:10, opacity:.7 }}>{s.sub}</div>
+            </button>
+          )
+        })}
+      </div>
+
       {/* ---- brand tabs ---- */}
       <div style={{ display:'flex', gap:2, borderBottom:'1px solid var(--line)', marginBottom:14 }}>
         {BRANDS.map(b => (
@@ -861,9 +893,10 @@ export default function Media() {
 
       {/* ---- space tabs ---- */}
       <div style={{ display:'flex', gap:6, marginBottom:16, flexWrap:'wrap' }}>
-        <button onClick={() => setView('schedule')} style={pillBtn(view === 'schedule')}>Schedule</button>
+        {SCHEDULE_VIEWS.includes(view) ? (<>
+        <button onClick={() => setView('schedule')} style={pillBtn(view === 'schedule')}>Calendar</button>
         <button onClick={() => setView('report')} style={pillBtn(view === 'report')}>Report</button>
-        <span style={{ width:1, background:'var(--line)', margin:'0 4px' }} />
+        </>) : (<>
         <button onClick={() => setView('social')} style={pillBtn(view === 'social')}>
           Social media <span style={{ opacity:.65 }}>{scoped.filter(e => e.kind === 'social').length}</span>
         </button>
@@ -873,6 +906,7 @@ export default function Media() {
         <button onClick={() => setView('calendar')} style={pillBtn(view === 'calendar')}>
           Release dates <span style={{ opacity:.65 }}>{datedCount}</span>
         </button>
+        </>)}
       </div>
 
       {view === 'schedule' ? (
