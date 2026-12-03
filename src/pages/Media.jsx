@@ -3,6 +3,8 @@ import { supabase } from '../lib/supabase'
 import { cacheInvalidate } from '../lib/cache'
 import { auditLog } from '../lib/audit'
 import TagInput, { MEDIA_TAG_SUGGESTIONS } from '../components/TagInput'
+import { ScheduleView, ScheduleReport, ScheduleSettings, ThemePlanner, schedChannelOf, tickKey,
+         todayKey as schedToday, addDays } from '../components/MediaSchedule'
 
 // The three houses. Everything stored here is filed under one of them.
 const BRANDS = [
@@ -21,6 +23,8 @@ const CHANNELS = [
   { id:'tiktok',    label:'TikTok',    glyph:'♪', limit:2200  },
   { id:'linkedin',  label:'LinkedIn',  glyph:'▣', limit:3000  },
   { id:'whatsapp',  label:'WhatsApp',  glyph:'◑', limit:1024  },
+  { id:'youtube',   label:'YouTube',   glyph:'▶', limit:5000  },
+  { id:'blog',      label:'Blog',      glyph:'✎', limit:null  },
 ]
 const channelOf = id => CHANNELS.find(c => c.id === id)
 
@@ -160,13 +164,44 @@ const assetKey = a => `${a.url || ''}|${a.thumb_url || ''}`
 // Video now carries a poster frame, so both kinds show a still in the grid.
 const cardStill = a => a?.thumb_url || (a?.media_type === 'image' ? a.url : null)
 
+// After a post has gone out, the stored clip and the large preview have done
+// their job. Trimming keeps only the small thumbnail so the record still
+// shows what went out. Originals at source are never touched.
+const heavyAsset = a => !a.trimmed && !!a.url && (
+  a.media_type === 'video' ? a.stored !== false : (!!a.thumb_url && a.url !== a.thumb_url))
+
+function trimCandidates(entries, days) {
+  const cutoff = addDays(schedToday(), -days)
+  return entries.filter(e => {
+    if (e.status !== 'published') return false
+    const went = e.release_date || (e.updated_at || '').slice(0, 10)
+    return went && went <= cutoff && (e.assets || []).some(heavyAsset)
+  })
+}
+
+async function trimEntry(entry) {
+  const heavy = (entry.assets || []).filter(heavyAsset)
+  const paths = heavy.map(a => storagePath(a.url)).filter(Boolean)
+  if (paths.length) {
+    const { error } = await supabase.storage.from(BUCKET).remove(paths)
+    if (error) throw error
+  }
+  const assets = (entry.assets || []).map(a => !heavyAsset(a) ? a
+    : a.media_type === 'video'
+      ? { ...a, url:null, stored:false, trimmed:true }
+      : { ...a, url:a.thumb_url, trimmed:true })
+  const { error } = await supabase.from('media_entries').update({ assets }).eq('id', entry.id)
+  if (error) throw error
+  return { ...entry, assets }
+}
+
 export default function Media() {
   const [entries, setEntries]     = useState([])
   const [loading, setLoading]     = useState(true)
   const [loadError, setLoadError] = useState(null)
 
   const [brand, setBrand]   = useState('hourglass')   // brand id | 'all'
-  const [view, setView]     = useState('social')      // 'social' | 'newsletter' | 'calendar'
+  const [view, setView]     = useState('schedule')    // 'schedule' | 'report' | 'social' | 'newsletter' | 'calendar'
   const [search, setSearch] = useState('')
   const [filterChannel, setFilterChannel] = useState('')
   const [filterStatus, setFilterStatus]   = useState('')
@@ -188,6 +223,199 @@ export default function Media() {
   const fileRef = useRef(null)
 
   function toast(msg) { setToastMsg(msg); setTimeout(() => setToastMsg(''), 2200) }
+
+  // ---- schedule ---------------------------------------------
+  const [rules, setRules]         = useState([])
+  const [ticks, setTicks]         = useState([])
+  const [prefs, setPrefs]         = useState(null)
+  const [schedOpen, setSchedOpen] = useState(false)
+  const [linkSlot, setLinkSlot]   = useState(null)    // slot a new entry is attached to on save
+  const [themes, setThemes]       = useState([])
+  const [themesOpen, setThemesOpen] = useState(false)
+  const tickMap = useMemo(() => new Map(ticks.map(t => [tickKey(t.rule_id, t.slot_date), t])), [ticks])
+
+  async function loadSchedule() {
+    const [r, t, p, th] = await Promise.all([
+      supabase.from('media_schedule_rules').select('*').order('created_at'),
+      supabase.from('media_schedule_ticks').select('*'),
+      supabase.from('media_prefs').select('*').eq('id', 1).maybeSingle(),
+      supabase.from('media_week_themes').select('*').order('week_start'),
+    ])
+    if (r.error || t.error) { setLoadError((r.error || t.error).message); return }
+    setRules(r.data || []); setTicks(t.data || []); setPrefs(p.data || null); setThemes(th.data || [])
+  }
+
+  async function saveThemes({ upserts, deletes }) {
+    if (upserts.length) {
+      const { error } = await supabase.from('media_week_themes')
+        .upsert(upserts.map(u => ({ ...u, updated_at: new Date().toISOString() })), { onConflict:'week_start,brand' })
+      if (error) throw error
+    }
+    for (const d of deletes) {
+      const { error } = await supabase.from('media_week_themes').delete()
+        .eq('week_start', d.week_start).eq('brand', d.brand)
+      if (error) throw error
+    }
+    const { data } = await supabase.from('media_week_themes').select('*').order('week_start')
+    setThemes(data || [])
+    auditLog('media.themes_changed', { entityType:'media_schedule', entityLabel:'Weekly themes',
+      metadata:{ set: upserts.length, cleared: deletes.length } })
+    toast('Themes saved')
+  }
+
+  async function saveResults(slot, results) {
+    try {
+      await writeTick(slot, { results, results_at: results ? new Date().toISOString() : null })
+      toast(results ? 'Results saved' : 'Results cleared')
+    } catch (err) { alert('Could not save the results: ' + err.message); throw err }
+  }
+  useEffect(() => { loadSchedule() }, [])
+
+  async function writeTick(slot, patch) {
+    const row = {
+      rule_id: slot.rule.id, slot_date: slot.date,
+      state: slot.tick?.state || 'planned', entry_id: slot.tick?.entry_id || null,
+      note: slot.tick?.note || null, done_at: slot.tick?.done_at || null,
+      done_by_email: slot.tick?.done_by_email || null,
+      results: slot.tick?.results || null, results_at: slot.tick?.results_at || null,
+      ...patch, updated_at: new Date().toISOString(),
+    }
+    if (row.state === 'done' && !row.done_at) {
+      const { data: { user } } = await supabase.auth.getUser()
+      row.done_at = new Date().toISOString()
+      row.done_by_email = user?.email || null
+    }
+    if (row.state !== 'done') { row.done_at = null; row.done_by_email = null }
+    const { data, error } = await supabase.from('media_schedule_ticks')
+      .upsert(row, { onConflict:'rule_id,slot_date' }).select().single()
+    if (error) throw error
+    setTicks(prev => [...prev.filter(t => !(t.rule_id === data.rule_id && t.slot_date === data.slot_date)), data])
+    return data
+  }
+
+  async function clearTick(slot) {
+    if (!slot.tick) return
+    const { error } = await supabase.from('media_schedule_ticks').delete().eq('id', slot.tick.id)
+    if (error) throw error
+    setTicks(prev => prev.filter(t => t.id !== slot.tick.id))
+  }
+
+  // state: 'done' | 'skipped' | 'planned' | null (undo)
+  async function tickSlot(slot, state, note) {
+    try {
+      const patch = {}
+      if (note !== undefined) patch.note = note || null
+      if (state === null) {
+        // Unticking keeps whatever content or note is attached to the slot.
+        if (slot.tick?.entry_id || slot.tick?.note || slot.tick?.results) await writeTick(slot, { ...patch, state:'planned' })
+        else await clearTick(slot)
+        return
+      }
+      patch.state = state
+      if (state === 'done') {
+        const map = schedChannelOf(slot.rule.channel).entry
+        const entry = slot.tick?.entry_id
+          ? entries.find(e => e.id === slot.tick.entry_id)
+          : map && entries.find(e => e.release_date === slot.date && e.brand === slot.rule.brand &&
+              e.kind === map.kind && (map.kind === 'newsletter' || e.channel === map.channel))
+        if (entry) {
+          patch.entry_id = entry.id
+          if (entry.status !== 'published') await setStatus(entry, 'published')
+        }
+      }
+      await writeTick(slot, patch)
+      if (note === undefined) {
+        auditLog('media.schedule_tick', { entityType:'media_schedule', entityId: slot.rule.id,
+          entityLabel: `${slot.rule.brand} ${slot.rule.channel} ${slot.date}`, metadata:{ state } })
+      }
+    } catch (err) { alert('Could not update the schedule: ' + err.message) }
+  }
+
+  function attachNew(slot) {
+    const map = schedChannelOf(slot.rule.channel).entry
+    if (!map) return
+    setLinkSlot(slot)
+    openNew(map.kind, map.channel, slot.date, slot.rule.brand)
+  }
+
+  async function attachExisting(slot, entry) {
+    await assignDate(entry, slot.date)
+    try { await writeTick(slot, { entry_id: entry.id }) }
+    catch (err) { alert('Could not link it: ' + err.message) }
+  }
+
+  async function saveSchedule({ draft, removed }) {
+    const today = schedToday()
+    const yesterday = addDays(today, -1)
+    const days = r => [...(r.weekdays || [])].sort().join()
+    const same = (a, b) => a.brand === b.brand && a.channel === b.channel && days(a) === days(b)
+    const run = async q => { const { error } = await q; if (error) throw error }
+    for (const r of removed) {
+      await run(r.starts_on < today
+        ? supabase.from('media_schedule_rules').update({ ends_on: yesterday }).eq('id', r.id)
+        : supabase.from('media_schedule_rules').delete().eq('id', r.id))
+    }
+    for (const d of draft) {
+      const body = { brand:d.brand, channel:d.channel, task:d.task, weekdays:d.weekdays, notes:d.notes || null }
+      if (d._new) {
+        await run(supabase.from('media_schedule_rules').insert({ ...body, starts_on: today }))
+      } else if (!same(d, d._orig)) {
+        // Close the old rhythm and start the new one today, so past weeks
+        // are still measured against what applied then.
+        if (d._orig.starts_on < today) {
+          await run(supabase.from('media_schedule_rules').update({ ends_on: yesterday }).eq('id', d._orig.id))
+          await run(supabase.from('media_schedule_rules').insert({ ...body, starts_on: today }))
+        } else {
+          await run(supabase.from('media_schedule_rules').update(body).eq('id', d._orig.id))
+        }
+      } else if ((d.notes || null) !== (d._orig.notes || null)) {
+        await run(supabase.from('media_schedule_rules').update({ notes: body.notes }).eq('id', d._orig.id))
+      }
+    }
+    auditLog('media.schedule_changed', { entityType:'media_schedule', entityLabel:'Posting schedule' })
+    await loadSchedule()
+    toast('Schedule saved')
+  }
+
+  async function savePrefs(patch) {
+    const { data, error } = await supabase.from('media_prefs')
+      .upsert({ id:1, ...patch, updated_at:new Date().toISOString() }).select().single()
+    if (error) throw error
+    setPrefs(data)
+  }
+
+  const trimDays = prefs?.trim_after_days ?? 14
+  const toTrim = useMemo(() => trimCandidates(entries, trimDays), [entries, trimDays])
+  const trimStats = {
+    entries: toTrim.length,
+    files: toTrim.reduce((n, e) => n + (e.assets || []).filter(heavyAsset).length, 0),
+  }
+
+  async function runTrim(list, quiet) {
+    let done = 0
+    for (const e of list) {
+      try {
+        const next = await trimEntry(e)
+        setEntries(prev => prev.map(x => x.id === e.id ? next : x))
+        done++
+      } catch (err) { if (!quiet) alert(`Could not clean up "${e.title}": ${err.message}`) }
+    }
+    if (done) {
+      cacheInvalidate('media_entries')
+      auditLog('media.trimmed', { entityType:'media_entry', entityLabel:`${done} published posts`, metadata:{ count: done } })
+      toast(`Cleaned up ${done} published post${done !== 1 ? 's' : ''}`)
+    }
+  }
+
+  // Once per session, quietly clear what went out longer ago than the setting.
+  const trimRan = useRef(false)
+  useEffect(() => {
+    if (trimRan.current || loading || !prefs?.trim_enabled || !toTrim.length) return
+    trimRan.current = true
+    if (sessionStorage.getItem('media-trim-ran')) return
+    sessionStorage.setItem('media-trim-ran', '1')
+    runTrim(toTrim, true)
+  }, [loading, prefs, toTrim])
 
   async function load() {
     const { data, error } = await supabase.from('media_entries')
@@ -240,11 +468,11 @@ export default function Media() {
   const undatedCount = scoped.length - datedCount
 
   // ---- CRUD -------------------------------------------------
-  function openNew(nextKind, channel, releaseDate = '') {
+  function openNew(nextKind, channel, releaseDate = '', forBrand = null) {
     setNewMenu(false)
     setForm({
       ...EMPTY,
-      brand: brand === 'all' ? BRANDS[0].id : brand,
+      brand: forBrand || (brand === 'all' ? BRANDS[0].id : brand),
       kind: nextKind,
       channel: nextKind === 'social' ? (channel || 'instagram') : '',
       release_date: releaseDate,
@@ -311,6 +539,12 @@ export default function Media() {
         if (error) throw error
         saved = data
         setEntries(prev => [saved, ...prev])
+      }
+      if (linkSlot) {
+        const slot = { ...linkSlot, tick: tickMap.get(tickKey(linkSlot.rule.id, linkSlot.date)) || null }
+        setLinkSlot(null)
+        try { await writeTick(slot, { entry_id: saved.id }) }
+        catch (err) { alert('Stored, but could not attach it to the schedule: ' + err.message) }
       }
       cacheInvalidate('media_entries')
       auditLog(editId ? 'media.updated' : 'media.created', {
@@ -627,6 +861,9 @@ export default function Media() {
 
       {/* ---- space tabs ---- */}
       <div style={{ display:'flex', gap:6, marginBottom:16, flexWrap:'wrap' }}>
+        <button onClick={() => setView('schedule')} style={pillBtn(view === 'schedule')}>Schedule</button>
+        <button onClick={() => setView('report')} style={pillBtn(view === 'report')}>Report</button>
+        <span style={{ width:1, background:'var(--line)', margin:'0 4px' }} />
         <button onClick={() => setView('social')} style={pillBtn(view === 'social')}>
           Social media <span style={{ opacity:.65 }}>{scoped.filter(e => e.kind === 'social').length}</span>
         </button>
@@ -634,11 +871,19 @@ export default function Media() {
           Newsletter <span style={{ opacity:.65 }}>{scoped.filter(e => e.kind === 'newsletter').length}</span>
         </button>
         <button onClick={() => setView('calendar')} style={pillBtn(view === 'calendar')}>
-          Calendar <span style={{ opacity:.65 }}>{datedCount}</span>
+          Release dates <span style={{ opacity:.65 }}>{datedCount}</span>
         </button>
       </div>
 
-      {view === 'calendar' ? (
+      {view === 'schedule' ? (
+        <ScheduleView rules={rules} tickMap={tickMap} entries={entries} brands={BRANDS} brand={brand}
+          brandOf={brandOf} Thumb={Thumb} onTick={tickSlot} onAttachNew={attachNew} themes={themes}
+          onAttachExisting={attachExisting} onOpenEntry={openView} onOpenSettings={() => setSchedOpen(true)}
+          onOpenThemes={() => setThemesOpen(true)} onResults={saveResults} />
+      ) : view === 'report' ? (
+        <ScheduleReport rules={rules} tickMap={tickMap} brands={BRANDS} brand={brand} brandOf={brandOf}
+          onTick={tickSlot} themes={themes} entries={entries} onResults={saveResults} />
+      ) : view === 'calendar' ? (
         <>
           {/* ---- calendar ---- */}
           <div style={{ display:'flex', alignItems:'center', gap:10, marginBottom:14 }}>
@@ -1094,7 +1339,7 @@ export default function Media() {
                 {editId ? 'Edit' : 'New'}{' '}
                 {form.kind === 'newsletter' ? 'newsletter' : `${channelOf(form.channel)?.label || ''} post`}
               </div>
-              <button className="btn btn-ghost btn-icon" onClick={() => setModal(null)}>{'✕'}</button>
+              <button className="btn btn-ghost btn-icon" onClick={() => { setModal(null); setLinkSlot(null) }}>{'✕'}</button>
             </div>
 
             <div className="modal-body" style={{ display:'grid', gridTemplateColumns:'1fr 1fr', gap:22 }}>
@@ -1300,13 +1545,24 @@ export default function Media() {
             </div>
 
             <div className="modal-footer">
-              <button className="btn btn-outline" onClick={() => setModal(null)}>Cancel</button>
+              <button className="btn btn-outline" onClick={() => { setModal(null); setLinkSlot(null) }}>Cancel</button>
               <button className="btn btn-primary" onClick={save} disabled={saving || pending > 0}>
                 {saving ? 'Saving…' : (editId ? 'Save changes' : 'Store it')}
               </button>
             </div>
           </div>
         </div>
+      )}
+
+      {schedOpen && (
+        <ScheduleSettings rules={rules} brands={BRANDS} brandOf={brandOf} prefs={prefs} trimStats={trimStats}
+          onSave={saveSchedule} onSavePrefs={savePrefs} onTrimNow={() => runTrim(toTrim, false)}
+          onClose={() => setSchedOpen(false)} />
+      )}
+
+      {themesOpen && (
+        <ThemePlanner themes={themes} brands={BRANDS} brandOf={brandOf} onSave={saveThemes}
+          onClose={() => setThemesOpen(false)} />
       )}
 
       {/* ---- lightbox ---- */}
