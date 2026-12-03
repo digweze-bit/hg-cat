@@ -1,4 +1,5 @@
 ﻿import { useState, useEffect, useMemo, useCallback, useRef } from 'react'
+import Thumb from '../components/Thumb'
 import TagInput, { ARTWORK_TAG_SUGGESTIONS } from '../components/TagInput'
 import { auditLog } from '../lib/audit'
 import { downloadQrLabel } from '../lib/labels'
@@ -773,7 +774,7 @@ export default function Artworks() {
                 <tr key={w.id}>
                   <td>
                     {w.image_url
-                      ? <img src={w.thumbnail_url || w.image_url} alt="" loading="lazy" decoding="async" style={{ width:44, height:44, objectFit:'cover', objectPosition: w.image_position||'center', borderRadius:2, border:'1px solid var(--line)' }} />
+                      ? <Thumb src={w.thumbnail_url || w.image_url} fallbacks={[w.image_url]} loading="lazy" decoding="async" style={{ width:44, height:44, objectFit:'cover', objectPosition: w.image_position||'center', borderRadius:2, border:'1px solid var(--line)' }} />
                       : <div style={{ width:44, height:44, background:'var(--parchment-2)', borderRadius:2, border:'1px solid var(--line)' }} />
                     }
                   </td>
@@ -1426,8 +1427,7 @@ function ConsignorsView({ artworks, artists, onEdit }) {
                   style={{ display:'flex', gap:14, padding:'10px 18px', borderBottom:'1px solid var(--line-soft)', cursor:'pointer', alignItems:'center' }}
                   onMouseEnter={e=>e.currentTarget.style.background='var(--parchment)'}
                   onMouseLeave={e=>e.currentTarget.style.background='transparent'}>
-                  <img src={w.thumbnail_url||w.image_url||''} alt="" style={{ width:50, height:50, objectFit:'cover', borderRadius:3, border:'1px solid var(--line)', flexShrink:0 }}
-                    onError={e=>{e.target.style.display='none'}} />
+                  <Thumb src={w.thumbnail_url||w.image_url} fallbacks={[w.image_url]} style={{ width:50, height:50, objectFit:'cover', borderRadius:3, border:'1px solid var(--line)', flexShrink:0 }} />
                   <div style={{ flex:1 }}>
                     <div style={{ fontWeight:500, fontSize:13 }}>{w.title}</div>
                     <div style={{ fontSize:11, color:'var(--muted)' }}>{artistMap[w.artist_id]||'Unknown'} \u00B7 {w.medium||''} \u00B7 {w.year||''}</div>
@@ -1534,8 +1534,7 @@ function ConsignmentReport({ artworks, artists }) {
               return (
                 <tr key={w.id} style={{ borderBottom:'1px solid var(--line-soft)' }}>
                   <td style={{ padding:'6px 8px' }}>
-                    <img src={w.thumbnail_url||w.image_url||''} alt="" style={{ width:48, height:48, objectFit:'cover', borderRadius:3, border:'1px solid var(--line)' }}
-                      onError={e=>{e.target.style.display='none'}} />
+                    <Thumb src={w.thumbnail_url||w.image_url} fallbacks={[w.image_url]} style={{ width:48, height:48, objectFit:'cover', borderRadius:3, border:'1px solid var(--line)' }} />
                   </td>
                   <td style={{ padding:'6px 8px' }}>
                     <div style={{ fontWeight:500, fontSize:13 }}>{w.title}</div>
