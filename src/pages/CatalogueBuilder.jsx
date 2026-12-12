@@ -393,7 +393,7 @@ function closeCatalogue() {
                       {isSelected && (
                         <div style={{ position:'absolute', top:4, right:4, width:20, height:20, borderRadius:'50%',
                           background:'var(--green,#27ae60)', color:'#fff', display:'flex', alignItems:'center',
-                          justifyContent:'center', fontSize:12, fontWeight:700 }}>\u2713</div>
+                          justifyContent:'center', fontSize:12, fontWeight:700 }}>✓</div>
                       )}
                       <div style={{ padding:'4px 5px', fontSize:9, lineHeight:1.3, overflow:'hidden' }}>
                         <div style={{ fontWeight:500, whiteSpace:'nowrap', overflow:'hidden', textOverflow:'ellipsis' }}>{w.title}</div>

@@ -1094,11 +1094,11 @@ export default function Forms() {
                         window.open(`https://wa.me/?text=${encodeURIComponent(text)}`, '_blank')
                         markSent(forms[0]?.id)
                       }}>
-                      \uD83D\uDCF1 Send via WhatsApp
+                      📱 Send via WhatsApp
                     </button>
                     <button className="btn btn-outline"
                       onClick={() => { navigator.clipboard.writeText(shareUrl); alert('Link copied') }}>
-                      \uD83D\uDCCB Copy link
+                      📋 Copy link
                     </button>
                     {lastForm?.type === 'delivery_note' && (
                       <button className="btn btn-outline" onClick={() => printDeliveryNote(lastForm, lastForm.form_artworks)}>
@@ -1167,10 +1167,10 @@ export default function Forms() {
                     window.open(`https://wa.me/?text=${encodeURIComponent(text)}`, '_blank')
                     markSent(activeForm.id)
                   }}>
-                  \uD83D\uDCF1 Send via WhatsApp
+                  📱 Send via WhatsApp
                 </button>
                 <button className="btn btn-outline" onClick={() => { navigator.clipboard.writeText(shareUrl); alert('Copied') }}>
-                  \uD83D\uDCCB Copy link
+                  📋 Copy link
                 </button>
                 {activeForm.recipient_email && (
                   <a className="btn btn-outline"

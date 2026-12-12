@@ -55,13 +55,13 @@ export default function Users() {
     <div>
       <div className="page-header">
         <div className="page-title">Staff Users</div>
-        <div className="page-subtitle">{active.length} active \u00B7 {pending.length} pending approval</div>
+        <div className="page-subtitle">{active.length} active · {pending.length} pending approval</div>
       </div>
 
       {pending.length > 0 && (
         <div style={{ marginBottom:28 }}>
           <div style={{ fontSize:11, textTransform:'uppercase', letterSpacing:'.08em', color:'var(--amber)', marginBottom:12 }}>
-            \u26A0 Pending approval ({pending.length})
+            ⚠ Pending approval ({pending.length})
           </div>
           <div className="card">
             <div className="table-wrap">

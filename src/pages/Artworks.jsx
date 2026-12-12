@@ -1415,7 +1415,7 @@ function ConsignorsView({ artworks, artists, onEdit }) {
             <div>
               <div style={{ fontWeight:600, fontSize:15 }}>{name}</div>
               <div style={{ fontSize:12, color:'var(--muted)', marginTop:2 }}>
-                {works.length} work{works.length!==1?'s':''} \u00B7 {works.filter(w=>w.availability==='Available').length} available \u00B7 {works.filter(w=>w.availability==='Sold').length} sold
+                {works.length} work{works.length!==1?'s':''} · {works.filter(w=>w.availability==='Available').length} available · {works.filter(w=>w.availability==='Sold').length} sold
               </div>
             </div>
             <span style={{ fontSize:18, color:'var(--muted)' }}>{expanded===name ? '\u25B2' : '\u25BC'}</span>
@@ -1430,7 +1430,7 @@ function ConsignorsView({ artworks, artists, onEdit }) {
                   <Thumb src={w.thumbnail_url||w.image_url} fallbacks={[w.image_url]} style={{ width:50, height:50, objectFit:'cover', borderRadius:3, border:'1px solid var(--line)', flexShrink:0 }} />
                   <div style={{ flex:1 }}>
                     <div style={{ fontWeight:500, fontSize:13 }}>{w.title}</div>
-                    <div style={{ fontSize:11, color:'var(--muted)' }}>{artistMap[w.artist_id]||'Unknown'} \u00B7 {w.medium||''} \u00B7 {w.year||''}</div>
+                    <div style={{ fontSize:11, color:'var(--muted)' }}>{artistMap[w.artist_id]||'Unknown'} · {w.medium||''} · {w.year||''}</div>
                   </div>
                   <div style={{ textAlign:'right', flexShrink:0 }}>
                     <div style={{ fontSize:13, fontWeight:500 }}>{sym(w.consignment_currency)}{Number(w.consignment_price||0).toLocaleString()}</div>

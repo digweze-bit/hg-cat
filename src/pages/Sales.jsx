@@ -1674,7 +1674,7 @@ function InvoiceModal({ clients, artworks, artists = [], artistMap, books, rates
               </div>
               {form.currency !== 'NGN' && (
                 <div style={{ fontSize:11, color:'var(--muted)', marginTop:5, textAlign:'right' }}>
-                  \u2248 \u20A6{totalNGN.toLocaleString('en-NG',{maximumFractionDigits:0})} NGN
+                  ≈ ₦{totalNGN.toLocaleString('en-NG',{maximumFractionDigits:0})} NGN
                 </div>
               )}
             </div>
@@ -1970,7 +1970,7 @@ function InvoiceDetail({ invoice: inv, clients, rates, userId, onClose, onSave, 
                   <div style={{ fontSize:12, color:'var(--muted)' }}>{it.artist_name} {'\u00B7'} {it.year} {'\u00B7'} {it.medium}</div>
                   {it.ownership === 'consignment' && it.commission_rate && (
                     <div style={{ fontSize:11, color:'var(--amber)', marginTop:2 }}>
-                      Consignment {'\u2014'} gallery: {it.commission_rate}% ({'\u20A6'}{Math.round(it.line_total * it.commission_rate / 100).toLocaleString()}) \u00B7 owner: {100 - it.commission_rate}% ({'\u20A6'}{Math.round(it.line_total * (100 - it.commission_rate) / 100).toLocaleString()})
+                      Consignment {'\u2014'} gallery: {it.commission_rate}% ({'\u20A6'}{Math.round(it.line_total * it.commission_rate / 100).toLocaleString()}) · owner: {100 - it.commission_rate}% ({'\u20A6'}{Math.round(it.line_total * (100 - it.commission_rate) / 100).toLocaleString()})
                     </div>
                   )}
                   {(it.item_type === 'artwork' || !it.item_type) && (
@@ -2102,7 +2102,7 @@ function InvoiceDetail({ invoice: inv, clients, rates, userId, onClose, onSave, 
                   </select>
                   {payForm.currency !== 'NGN' && rates[payForm.currency] && (
                     <div style={{ fontSize:11, color:'var(--muted)', marginTop:3 }}>
-                      1 {payForm.currency} = \u20A6{rates[payForm.currency]?.toLocaleString()}
+                      1 {payForm.currency} = ₦{rates[payForm.currency]?.toLocaleString()}
                     </div>
                   )}
                 </div>
