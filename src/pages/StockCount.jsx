@@ -621,6 +621,10 @@ function PrintReport({ count, items, artistName, onClose }) {
   }, [])
 
   const fmt = t => t ? new Date(t).toLocaleDateString('en-GB', { day: 'numeric', month: 'long', year: 'numeric' }) : ''
+  // The day(s) works were actually checked; the start date until any are.
+  const checked = items.map(i => i.checked_at).filter(Boolean).sort()
+  const first = fmt(checked[0] || count.started_at), last = fmt(checked[checked.length - 1] || count.started_at)
+  const countDate = first === last ? first : `${first} – ${last}`
   const key = sortKey(order, artistName, count)
   const base = items.filter(i => which === 'all' || isProblem(i))
   const places = [...new Set(base.map(i => placeOf(i, count)))].sort((a, b) => placeOrder(a).localeCompare(placeOrder(b)))
@@ -663,9 +667,11 @@ function PrintReport({ count, items, artistName, onClose }) {
       <div className="print-report-sheet">
         <div style={{ fontFamily: 'Georgia,serif', fontSize: 16 }}>Hourglass Gallery</div>
         <h1>Stock take #{count.number} {'—'} {count.title}</h1>
+        <div style={{ fontSize: 13, margin: '4px 0' }}>Count date: <strong>{countDate}</strong></div>
         <div className="meta">
           Started {fmt(count.started_at)}{count.closed_at ? ` · Closed ${fmt(count.closed_at)}` : ` · ${COUNT_STATUS[count.status].label}`}
           {only && ` · ${only} only`}{which === 'problems' && ' · Differences only'}
+          {` · Printed ${fmt(new Date())}`}
         </div>
         <div className="stats">
           <span><strong>{list.length}</strong> listed</span>
