@@ -17,6 +17,25 @@
         regs.forEach(r => r.update())
       })
     }
+
+    // If a deploy lands while the service worker is caching, it can keep an old
+    // index.html whose /assets/ files no longer exist, and every load is a blank
+    // page. When one of those files fails to load, drop the service worker and
+    // its caches and reload once (the timestamp stops a reload loop).
+    window.addEventListener('error', function (e) {
+      var t = e.target
+      if (!t || (t.tagName !== 'SCRIPT' && t.tagName !== 'LINK')) return
+      if (!/\/assets\//.test(t.src || t.href || '')) return
+      var KEY = 'hgcat-stale-reset'
+      try {
+        if (Date.now() - Number(sessionStorage.getItem(KEY) || 0) < 30000) return
+        sessionStorage.setItem(KEY, String(Date.now()))
+      } catch (_) {}
+      Promise.all([
+        'serviceWorker' in navigator ? navigator.serviceWorker.getRegistrations().then(function (rs) { return Promise.all(rs.map(function (r) { return r.unregister() })) }) : 0,
+        'caches' in window ? caches.keys().then(function (ks) { return Promise.all(ks.map(function (k) { return caches.delete(k) })) }) : 0,
+      ]).then(function () { location.reload() }, function () { location.reload() })
+    }, true)
   </script>
 </head>
   <body>
