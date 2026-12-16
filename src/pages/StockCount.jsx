@@ -32,6 +32,7 @@ export default function StockCount() {
   const [noteFor, setNoteFor] = useState(null)  // { item, resolution, title, required }
   const [finding, setFinding] = useState(false)
   const [printing, setPrinting] = useState(false)
+  const [sort, setSort] = useState('artist')      // artist | title | location
 
   async function load() {
     try {
@@ -76,10 +77,10 @@ export default function StockCount() {
       const s = q.trim().toLowerCase()
       list = list.filter(i => `${i.artwork?.title || ''} ${i.artwork?.hg_code || ''} ${artistName(i.artwork?.artist_id)} ${i.note || ''}`.toLowerCase().includes(s))
     }
-    const key = i => `${artistName(i.artwork?.artist_id) || '~'}|${i.artwork?.title || i.note || ''}`
+    const key = sortKey(sort, artistName, count)
     return [...list].sort((a, b) =>
       (tab === 'problems' ? (!!a.resolution - !!b.resolution) : 0) || key(a).localeCompare(key(b)))
-  }, [items, tab, q, artists]) // eslint-disable-line react-hooks/exhaustive-deps
+  }, [items, tab, q, artists, sort, count]) // eslint-disable-line react-hooks/exhaustive-deps
 
   async function patchItem(item, patch) {
     setBusy(b => ({ ...b, [item.id]: true })); setErr('')
@@ -239,7 +240,12 @@ export default function StockCount() {
           </button>
         ))}
       </div>
-      <input className="form-input" style={{ maxWidth: 320, marginBottom: 14 }} placeholder="Search title, HG code or artist" value={q} onChange={e => setQ(e.target.value)} />
+      <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', marginBottom: 14 }}>
+        <input className="form-input" style={{ maxWidth: 320 }} placeholder="Search title, HG code or artist" value={q} onChange={e => setQ(e.target.value)} />
+        <select className="form-select" style={{ width: 'auto' }} value={sort} onChange={e => setSort(e.target.value)}>
+          {Object.entries(SORTS).map(([k, l]) => <option key={k} value={k}>Sort: {l}</option>)}
+        </select>
+      </div>
 
       {shown.length === 0 ? (
         <div className="card" style={{ padding: '32px 20px', textAlign: 'center', color: 'var(--muted)', fontSize: 13 }}>
@@ -581,7 +587,16 @@ const OFF_SITE_PREFIX = 'Off site · '
 function placeOf(i, count) {
   if (i.result === 'elsewhere' || i.result === 'unrecorded') return i.found_location || 'No location'
   if (i.result === 'off_site') return OFF_SITE_PREFIX + (i.off_site_reason || 'reason not given')
-  return i.expected_location || i.artwork?.location || count.location || 'No location'
+  return i.expected_location || i.artwork?.location || count?.location || 'No location'
+}
+const SORTS = { artist: 'Artist A–Z', title: 'Title A–Z', location: 'Location, then title' }
+// Sort key for a stock-take item: by artist, by title, or by where it is now.
+function sortKey(sort, artistName, count) {
+  const title = i => (i.artwork?.title || i.note || '').trim().toLowerCase()
+  const artist = i => (artistName(i.artwork?.artist_id) || '~').toLowerCase()
+  if (sort === 'title') return i => `${title(i)}|${artist(i)}`
+  if (sort === 'location') return i => `${placeOrder(placeOf(i, count))}|${title(i)}`
+  return i => `${artist(i)}|${title(i)}`
 }
 function placeOrder(p) {
   const n = LOCATIONS.indexOf(p)
@@ -597,6 +612,7 @@ function placeOrder(p) {
 function PrintReport({ count, items, artistName, onClose }) {
   const [which, setWhich] = useState('all')        // all | problems
   const [group, setGroup] = useState('location')   // location | none
+  const [order, setOrder] = useState('title')      // title | artist
   const [only, setOnly] = useState('')             // one location, or '' for all
 
   useEffect(() => {
@@ -605,10 +621,10 @@ function PrintReport({ count, items, artistName, onClose }) {
   }, [])
 
   const fmt = t => t ? new Date(t).toLocaleDateString('en-GB', { day: 'numeric', month: 'long', year: 'numeric' }) : ''
-  const sortKey = i => `${artistName(i.artwork?.artist_id) || '~'}|${i.artwork?.title || i.note || ''}`
+  const key = sortKey(order, artistName, count)
   const base = items.filter(i => which === 'all' || isProblem(i))
   const places = [...new Set(base.map(i => placeOf(i, count)))].sort((a, b) => placeOrder(a).localeCompare(placeOrder(b)))
-  const list = base.filter(i => !only || placeOf(i, count) === only).sort((a, b) => sortKey(a).localeCompare(sortKey(b)))
+  const list = base.filter(i => !only || placeOf(i, count) === only).sort((a, b) => key(a).localeCompare(key(b)))
   const groups = group === 'location'
     ? places.filter(p => !only || p === only).map(p => [p, list.filter(i => placeOf(i, count) === p)]).filter(([, l]) => l.length)
     : [[null, list]]
@@ -630,7 +646,11 @@ function PrintReport({ count, items, artistName, onClose }) {
         </select>
         <select className="form-select" value={group} onChange={e => setGroup(e.target.value)}>
           <option value="location">Grouped by location</option>
-          <option value="none">One list (by artist)</option>
+          <option value="none">One list</option>
+        </select>
+        <select className="form-select" value={order} onChange={e => setOrder(e.target.value)}>
+          <option value="title">Title A–Z</option>
+          <option value="artist">Artist A–Z</option>
         </select>
         <select className="form-select" value={only} onChange={e => setOnly(e.target.value)}>
           <option value="">Every location</option>
@@ -661,13 +681,15 @@ function PrintReport({ count, items, artistName, onClose }) {
           <div key={place || 'all'} className="group">
             {place && <h3>{place} <span>({rows.length})</span></h3>}
             <table>
-              <thead><tr><th style={{ width: 28 }}>#</th><th>HG code</th><th>Work</th><th>Artist</th><th>Result</th>{group === 'none' && <th>Location</th>}<th>Notes</th></tr></thead>
+              <thead><tr><th style={{ width: 28 }}>#</th><th style={{ width: 52 }}></th><th>HG code</th><th>Work</th><th>Artist</th><th>Result</th>{group === 'none' && <th>Location</th>}<th>Notes</th></tr></thead>
               <tbody>
                 {rows.map((i, n) => {
                   const w = i.artwork
+                  const img = i.photo_url || w?.thumbnail_url || w?.image_url
                   return (
                     <tr key={i.id}>
                       <td>{n + 1}</td>
+                      <td>{img ? <img className="thumb" src={img} alt="" /> : <div className="thumb" />}</td>
                       <td>{w?.hg_code || ''}</td>
                       <td><strong>{w?.title || i.note || 'Untitled'}</strong>{w && <div className="sub">{[w.year, sizeText(w)].filter(Boolean).join(' · ')}</div>}</td>
                       <td>{artistName(w?.artist_id)}</td>

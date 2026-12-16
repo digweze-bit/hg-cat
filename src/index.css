@@ -270,3 +270,5 @@ tr:hover td { background: var(--parchment); }
   body.printing-report .print-report { position: static; overflow: visible; background: #fff; }
   body.printing-report .print-report-sheet { margin: 0; padding: 0; max-width: none; box-shadow: none; }
 }
+.print-report-sheet .thumb { width: 44px; height: 44px; object-fit: cover; display: block; background: #f0ece4; border-radius: 2px; }
+@media print { .print-report-sheet .thumb { -webkit-print-color-adjust: exact; print-color-adjust: exact; } }
