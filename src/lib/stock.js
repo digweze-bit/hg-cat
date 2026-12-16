@@ -10,7 +10,7 @@ export const LOCATIONS = ['Main Gallery', 'Miniature Room', 'Storage 1', 'Storag
 export const LEGACY_LOCATIONS = []
 
 // Why a work is not on the premises.
-export const OFF_SITE_REASONS = ['On loan', 'Framer', 'With client (approval)', 'Exhibition / art fair', 'Artist studio', 'Consignor collected', 'Other']
+export const OFF_SITE_REASONS = ['DO 2', 'Esoteric', 'On loan', 'Framer', 'With client (approval)', 'Exhibition / art fair', 'Artist studio', 'Consignor collected', 'Other']
 
 export const RESULT = {
   pending:    { label: 'Not checked',  badge: 'badge-gray' },

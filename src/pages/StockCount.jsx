@@ -1,4 +1,5 @@
 import { useState, useEffect, useMemo, useRef } from 'react'
+import { createPortal } from 'react-dom'
 import { useParams, useNavigate } from 'react-router-dom'
 import { supabase } from '../lib/supabase'
 import { useAuth } from '../components/AuthProvider'
@@ -30,6 +31,7 @@ export default function StockCount() {
   const [picker, setPicker] = useState(null)    // { item, kind: 'elsewhere' | 'off_site' }
   const [noteFor, setNoteFor] = useState(null)  // { item, resolution, title, required }
   const [finding, setFinding] = useState(false)
+  const [printing, setPrinting] = useState(false)
 
   async function load() {
     try {
@@ -201,8 +203,8 @@ export default function StockCount() {
           {reviewing && <button className="btn btn-outline" onClick={() => setStatus('counting', 'Go back to counting? Differences already resolved stay resolved.')}>Back to counting</button>}
           {reviewing && <button className="btn btn-primary" disabled={stats.unresolved > 0} title={stats.unresolved ? 'Resolve every difference first' : ''}
             onClick={() => setStatus('closed', 'Close this stock take? It will be kept on record and can no longer be changed.')}>Close stock take</button>}
-          {!open && <button className="btn btn-outline" onClick={() => printReport(count, items, artistName, stats)}>Print report</button>}
-          {open && <button className="btn btn-ghost" onClick={() => printReport(count, items, artistName, stats)}>Print</button>}
+          {!open && <button className="btn btn-outline" onClick={() => setPrinting(true)}>Print report</button>}
+          {open && <button className="btn btn-ghost" onClick={() => setPrinting(true)}>Print</button>}
         </div>
       </div>
 
@@ -270,6 +272,8 @@ export default function StockCount() {
         <NoteModal title={noteFor.title} required={noteFor.required} onClose={() => setNoteFor(null)}
           onSave={async note => { if (await resolve(noteFor.item, noteFor.resolution, note)) setNoteFor(null) }} />
       )}
+
+      {printing && <PrintReport count={count} items={items} artistName={artistName} onClose={() => setPrinting(false)} />}
 
       {finding && (
         <FoundModal count={count} items={items} artists={artists} uid={user?.id}
@@ -571,36 +575,117 @@ function FoundModal({ count, items, artists, uid, onClose, onDone }) {
   )
 }
 
-const esc = s => String(s ?? '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;')
+// Where a work is now, as the count found it: the group it's listed under in
+// the printed report.
+const OFF_SITE_PREFIX = 'Off site · '
+function placeOf(i, count) {
+  if (i.result === 'elsewhere' || i.result === 'unrecorded') return i.found_location || 'No location'
+  if (i.result === 'off_site') return OFF_SITE_PREFIX + (i.off_site_reason || 'reason not given')
+  return i.expected_location || i.artwork?.location || count.location || 'No location'
+}
+function placeOrder(p) {
+  const n = LOCATIONS.indexOf(p)
+  if (n >= 0) return `0${String(n).padStart(3, '0')}`
+  if (p === 'No location') return '3'
+  if (p.startsWith(OFF_SITE_PREFIX)) return `2${p}`
+  return `1${p}`
+}
 
-function printReport(count, items, artistName, stats) {
+// The count's results on an A4 page, printed from the app itself with
+// window.print(). It used to open a pop-up window, which pop-up blockers
+// stopped and the installed app on phones and iPads can't open at all.
+function PrintReport({ count, items, artistName, onClose }) {
+  const [which, setWhich] = useState('all')        // all | problems
+  const [group, setGroup] = useState('location')   // location | none
+  const [only, setOnly] = useState('')             // one location, or '' for all
+
+  useEffect(() => {
+    document.body.classList.add('printing-report')
+    return () => document.body.classList.remove('printing-report')
+  }, [])
+
   const fmt = t => t ? new Date(t).toLocaleDateString('en-GB', { day: 'numeric', month: 'long', year: 'numeric' }) : ''
-  const rows = items.filter(isProblem).map(i => {
-    const w = i.artwork
-    const what = i.result === 'elsewhere' ? `Found at ${i.found_location} (HG Cat: ${i.expected_location || 'not set'})`
-      : i.result === 'off_site' ? `Off site: ${i.off_site_reason}`
-      : i.result === 'not_found' ? 'Not found'
-      : w ? `Found at ${i.found_location || '—'}; HG Cat says ${i.expected_availability || ''}` : 'Not in HG Cat'
-    return `<tr><td>${esc(w?.hg_code || '')}</td><td>${esc(w?.title || i.note || '')}</td><td>${esc(artistName(w?.artist_id))}</td>
-      <td>${esc(what)}${i.note && w ? `<br><em>${esc(i.note)}</em>` : ''}</td>
-      <td>${i.resolution ? esc(RESOLUTION[i.resolution] + (i.resolution_note ? ' — ' + i.resolution_note : '')) : '<strong>Open</strong>'}</td></tr>`
-  }).join('')
-  const html = `<!DOCTYPE html><html><head><meta charset="UTF-8"><title>Stock take #${count.number}</title>
-<style>*{box-sizing:border-box;margin:0;padding:0}body{font-family:-apple-system,"Segoe UI",sans-serif;color:#1a1714;padding:32px 40px;font-size:12px}
-h1{font-family:Georgia,serif;font-weight:400;font-size:22px;margin:6px 0}.meta{color:#888;font-size:11px}
-.stats{display:flex;gap:18px;margin:16px 0;padding:10px 0;border-top:1px solid #ddd;border-bottom:1px solid #ddd}
-table{width:100%;border-collapse:collapse;margin-top:10px}th{text-align:left;font-size:9px;text-transform:uppercase;letter-spacing:.08em;color:#888;border-bottom:2px solid #1a1714;padding:6px 8px}
-td{padding:6px 8px;border-bottom:1px solid #ece8e1;vertical-align:top}</style></head><body>
-<div style="font-family:Georgia,serif;font-size:16px">Hourglass Gallery</div>
-<h1>Stock take #${count.number} — ${esc(count.title)}</h1>
-<div class="meta">Started ${fmt(count.started_at)}${count.closed_at ? ` · Closed ${fmt(count.closed_at)}` : ` · ${COUNT_STATUS[count.status].label}`}</div>
-<div class="stats"><span><strong>${stats.total}</strong> expected</span><span><strong>${stats.seen}</strong> seen</span><span><strong>${stats.elsewhere}</strong> elsewhere</span>
-<span><strong>${stats.off_site}</strong> off site</span><span><strong>${stats.not_found}</strong> not found</span><span><strong>${stats.unrecorded}</strong> found, not listed</span></div>
-<h3 style="font-size:13px">Differences (${stats.problems})</h3>
-${rows ? `<table><thead><tr><th>HG code</th><th>Work</th><th>Artist</th><th>Finding</th><th>Resolution</th></tr></thead><tbody>${rows}</tbody></table>` : '<p style="margin-top:8px">None — every work was where HG Cat said.</p>'}
-</body></html>`
-  const win = window.open('', '_blank', 'width=1000,height=750')
-  if (!win) return alert('Allow pop-ups to print')
-  win.document.write(html); win.document.close()
-  setTimeout(() => win.print(), 400)
+  const sortKey = i => `${artistName(i.artwork?.artist_id) || '~'}|${i.artwork?.title || i.note || ''}`
+  const base = items.filter(i => which === 'all' || isProblem(i))
+  const places = [...new Set(base.map(i => placeOf(i, count)))].sort((a, b) => placeOrder(a).localeCompare(placeOrder(b)))
+  const list = base.filter(i => !only || placeOf(i, count) === only).sort((a, b) => sortKey(a).localeCompare(sortKey(b)))
+  const groups = group === 'location'
+    ? places.filter(p => !only || p === only).map(p => [p, list.filter(i => placeOf(i, count) === p)]).filter(([, l]) => l.length)
+    : [[null, list]]
+  const tally = Object.fromEntries(Object.keys(RESULT).map(k => [k, list.filter(i => i.result === k).length]))
+
+  const finding = i => {
+    if (i.result === 'elsewhere') return `Found at ${i.found_location} (HG Cat: ${i.expected_location || 'not set'})`
+    if (i.result === 'off_site') return `Off site: ${i.off_site_reason || ''}`
+    if (i.result === 'unrecorded') return i.artwork ? `Found at ${i.found_location || '—'}; HG Cat says ${i.expected_availability || ''}` : `Not in HG Cat${i.found_location ? `, found at ${i.found_location}` : ''}`
+    return RESULT[i.result]?.label || i.result
+  }
+
+  return createPortal(
+    <div className="print-report">
+      <div className="print-report-bar no-print">
+        <select className="form-select" value={which} onChange={e => { setWhich(e.target.value); setOnly('') }}>
+          <option value="all">All works counted</option>
+          <option value="problems">Differences only</option>
+        </select>
+        <select className="form-select" value={group} onChange={e => setGroup(e.target.value)}>
+          <option value="location">Grouped by location</option>
+          <option value="none">One list (by artist)</option>
+        </select>
+        <select className="form-select" value={only} onChange={e => setOnly(e.target.value)}>
+          <option value="">Every location</option>
+          {places.map(p => <option key={p} value={p}>{p}</option>)}
+        </select>
+        <div style={{ flex: 1 }} />
+        <button className="btn btn-primary" onClick={() => window.print()}>Print</button>
+        <button className="btn btn-outline" onClick={onClose}>Close</button>
+      </div>
+      <div className="print-report-sheet">
+        <div style={{ fontFamily: 'Georgia,serif', fontSize: 16 }}>Hourglass Gallery</div>
+        <h1>Stock take #{count.number} {'—'} {count.title}</h1>
+        <div className="meta">
+          Started {fmt(count.started_at)}{count.closed_at ? ` · Closed ${fmt(count.closed_at)}` : ` · ${COUNT_STATUS[count.status].label}`}
+          {only && ` · ${only} only`}{which === 'problems' && ' · Differences only'}
+        </div>
+        <div className="stats">
+          <span><strong>{list.length}</strong> listed</span>
+          <span><strong>{tally.seen}</strong> seen</span>
+          <span><strong>{tally.elsewhere}</strong> elsewhere</span>
+          <span><strong>{tally.off_site}</strong> off site</span>
+          <span><strong>{tally.not_found}</strong> not found</span>
+          <span><strong>{tally.unrecorded}</strong> found, not listed</span>
+          {tally.pending > 0 && <span><strong>{tally.pending}</strong> not checked</span>}
+        </div>
+        {!list.length && <p>{which === 'problems' ? 'No differences — every work was where HG Cat said.' : 'Nothing to list.'}</p>}
+        {groups.map(([place, rows]) => (
+          <div key={place || 'all'} className="group">
+            {place && <h3>{place} <span>({rows.length})</span></h3>}
+            <table>
+              <thead><tr><th style={{ width: 28 }}>#</th><th>HG code</th><th>Work</th><th>Artist</th><th>Result</th>{group === 'none' && <th>Location</th>}<th>Notes</th></tr></thead>
+              <tbody>
+                {rows.map((i, n) => {
+                  const w = i.artwork
+                  return (
+                    <tr key={i.id}>
+                      <td>{n + 1}</td>
+                      <td>{w?.hg_code || ''}</td>
+                      <td><strong>{w?.title || i.note || 'Untitled'}</strong>{w && <div className="sub">{[w.year, sizeText(w)].filter(Boolean).join(' · ')}</div>}</td>
+                      <td>{artistName(w?.artist_id)}</td>
+                      <td>{finding(i)}</td>
+                      {group === 'none' && <td>{placeOf(i, count)}</td>}
+                      <td>
+                        {i.note && w && <em>{i.note}</em>}
+                        {isProblem(i) && <div>{i.resolution ? RESOLUTION[i.resolution] + (i.resolution_note ? ` — ${i.resolution_note}` : '') : <strong>Open</strong>}</div>}
+                      </td>
+                    </tr>
+                  )
+                })}
+              </tbody>
+            </table>
+          </div>
+        ))}
+      </div>
+    </div>,
+    document.body,
+  )
 }
