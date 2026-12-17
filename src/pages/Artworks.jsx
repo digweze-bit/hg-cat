@@ -365,7 +365,7 @@ export default function Artworks() {
   async function load() {
     const [a, w, l] = await Promise.all([
       fetchAll('artists', { order: 'name' }),
-      fetchAll('artworks', { select:'id,title,artist_id,year,medium,category,dimensions,dimension_unit,thumbnail_url,full_image_url,availability,ownership,notes,created_at,consignor_name,consignment_price,commission_rate,consignment_currency,consignment_date,image_url,price,price_currency,retail_price,inventory_price,valuation,hg_code,is_framed,frame_cost,tessera_id,location,tags,series,sort_order,visible,writeup,loaned_to,returned_at,loanee_id,loan_date,loan_due_date,loan_price,loan_commission_rate', order: 'sort_order', onUpdate: w => setArtworks(w) }),
+      fetchAll('artworks', { select:'id,title,artist_id,year,medium,category,dimensions,dimension_unit,thumbnail_url,full_image_url,availability,ownership,notes,created_at,consignor_name,consignment_price,commission_rate,consignment_currency,consignment_date,image_url,image_position,price,price_currency,retail_price,inventory_price,valuation,hg_code,is_framed,frame_cost,tessera_id,location,tags,series,sort_order,visible,writeup,loaned_to,returned_at,loanee_id,loan_date,loan_due_date,loan_price,loan_commission_rate', order: 'sort_order', onUpdate: w => setArtworks(w) }),
       supabase.from('loanees').select('*').order('name').then(r => r.data || []),
     ])
     setArtists(a)
@@ -558,6 +558,7 @@ export default function Artworks() {
         valuation:         form.valuation ? Number(form.valuation) : null,
         category:          form.category || null,
         image_url:         form.image_url || null,
+        image_position:    form.image_position || 'center',
         writeup:           form.writeup || null,
         provenance:        form.provenance || null,
         notes:             form.notes || null,
