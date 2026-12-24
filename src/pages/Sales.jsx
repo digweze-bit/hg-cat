@@ -1729,13 +1729,34 @@ function InvoiceDetail({ invoice: inv, clients, rates, userId, onClose, onSave, 
     load()
   }, [inv.id])
 
+  // Asks before a payment takes the invoice past its total. Reads the invoice
+  // fresh, as someone else may have just recorded the same payment. Converts
+  // currencies the way update_invoice_on_payment() does in the database.
+  async function confirmOverpayment(payment, replaced) {
+    const { data: now, error } = await supabase.from('invoices').select('total, amount_paid, currency, exchange_rate').eq('id', inv.id).single()
+    if (error) throw error
+    const counts = p => p.currency === now.currency ? Number(p.amount)
+      : now.currency === 'NGN' ? Number(p.amount_ngn)
+      : Number(p.amount_ngn) / (Number(now.exchange_rate) || 1)
+    const change = counts(payment) - (replaced ? counts(replaced) : 0)
+    const owed = Number(now.total) - Number(now.amount_paid || 0)
+    const over = change - owed
+    if (change <= 0 || over < 0.01) return true
+    const fmt = n => formatAmount(n, now.currency)
+    return confirm(`This is more than the client owes on ${inv.invoice_number}.\n\n`
+      + `Invoice total: ${fmt(now.total)}\nAlready paid: ${fmt(now.amount_paid || 0)}\n`
+      + `${replaced ? 'Paid after this change' : 'Paid after this payment'}: ${fmt(Number(now.amount_paid || 0) + change)}\nOverpaid by: ${fmt(over)}\n\n`
+      + 'Check it has not already been recorded. Save it anyway?')
+  }
+
   async function addPayment() {
     const amt = parseFloat(payForm.amount)
     if (!amt || amt <= 0) return alert('Enter a valid amount')
     setSaving(true)
     try {
       const payRate = rates[payForm.currency] || 1
-      await supabase.from('payments').insert({
+      if (!await confirmOverpayment({ amount: amt, currency: payForm.currency, amount_ngn: amt * payRate })) return
+      const { error } = await supabase.from('payments').insert({
         invoice_id: inv.id,
         amount: amt,
         currency: payForm.currency,
@@ -1747,6 +1768,7 @@ function InvoiceDetail({ invoice: inv, clients, rates, userId, onClose, onSave, 
         notes: payForm.notes,
         recorded_by: userId,
       })
+      if (error) throw error
       auditLog('payment.added', { entityType:'payment', entityLabel:inv.invoice_number, metadata:{ amount:amt, currency:payForm.currency, method:payForm.method } })
       onSave()
       onClose()
@@ -1755,15 +1777,19 @@ function InvoiceDetail({ invoice: inv, clients, rates, userId, onClose, onSave, 
     } finally { setSaving(false) }
   }
 
+  // Returns true once saved, so the edit row stays open otherwise
   async function updatePayment(paymentId, updates) {
+    const amt = parseFloat(updates.amount)
+    if (!amt || amt <= 0) return alert('Enter a valid amount')
     setSaving(true)
     try {
       const payRate = rates[updates.currency] || 1
+      if (!await confirmOverpayment({ amount: amt, currency: updates.currency, amount_ngn: amt * payRate }, payments.find(p => p.id === paymentId))) return
       const { error } = await supabase.from('payments').update({
-        amount: parseFloat(updates.amount),
+        amount: amt,
         currency: updates.currency,
         exchange_rate: payRate,
-        amount_ngn: parseFloat(updates.amount) * payRate,
+        amount_ngn: amt * payRate,
         method: updates.method,
         paid_at: updates.paid_at,
         reference: updates.reference,
@@ -1771,6 +1797,7 @@ function InvoiceDetail({ invoice: inv, clients, rates, userId, onClose, onSave, 
       }).eq('id', paymentId)
       if (error) throw error
       onSave()
+      return true
     } catch (err) {
       alert('Failed to update payment: ' + err.message)
     } finally { setSaving(false) }
@@ -2054,7 +2081,7 @@ function InvoiceDetail({ invoice: inv, clients, rates, userId, onClose, onSave, 
                     <div key={p.id} style={{ padding:'10px 0', borderBottom:'1px solid var(--line-soft)', background:'var(--surface-1,#f8f7f5)' }}>
                       <PaymentEditRow payment={p} rates={rates}
                         onCancel={() => setEditingPayment(null)}
-                        onSave={(vals) => { updatePayment(p.id, vals); setEditingPayment(null) }} />
+                        onSave={async (vals) => { if (await updatePayment(p.id, vals)) setEditingPayment(null) }} />
                     </div>
                   ) : (
                     <div key={p.id} style={{ display:'flex', justifyContent:'space-between', alignItems:'center', padding:'8px 0', borderBottom:'1px solid var(--line-soft)', fontSize:13 }}>
