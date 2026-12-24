@@ -34,6 +34,17 @@ export default defineConfig({
             },
           },
           {
+            // Money must be current: after a save the page reloads these, and the
+            // rule below would hand back the old rows. Cache is for offline only.
+            urlPattern: /^https:\/\/gmukkxnxyvmywgrbkwnr\.supabase\.co\/rest\/v1\/(invoices|invoice_items|payments|gift_vouchers)\b/i,
+            handler: 'NetworkFirst',
+            options: {
+              cacheName: 'supabase-money',
+              expiration: { maxEntries: 50, maxAgeSeconds: 60 * 5 },
+              cacheableResponse: { statuses: [200] },
+            },
+          },
+          {
             // Supabase REST API — cache with short TTL
             // StaleWhileRevalidate: shows cached data instantly, refreshes in background
             urlPattern: /^https:\/\/gmukkxnxyvmywgrbkwnr\.supabase\.co\/rest\/v1\/.*/i,

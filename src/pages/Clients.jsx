@@ -26,7 +26,8 @@ function sumByCurrency(invoices) {
   invoices.forEach(i => {
     const cur = i.currency || 'NGN'
     const e = out[cur] = out[cur] || { currency: cur, invoiced: 0, collected: 0, outstanding: 0, count: 0, paid: 0, open: 0 }
-    if (LIVE_STATUSES.includes(i.status)) {
+    // Gift card invoices count towards what is owed, not sales: the sale counts when the card is redeemed
+    if (LIVE_STATUSES.includes(i.status) && !i.is_gift_card) {
       e.invoiced  += Number(i.total) || 0
       e.collected += Number(i.amount_paid) || 0
       e.count     += 1
@@ -94,7 +95,7 @@ export default function Clients() {
     const [c, inv, v, r] = await Promise.all([
       fetchAll('clients', { select: CLIENT_COLUMNS, order: 'name' }),
       fetchAll('invoices', {
-        select: 'id,invoice_number,client_id,status,currency,exchange_rate,total,total_ngn,amount_paid,balance_due,issue_date,due_date',
+        select: 'id,invoice_number,client_id,status,currency,exchange_rate,total,total_ngn,amount_paid,balance_due,issue_date,due_date,is_gift_card',
         order: 'issue_date', ascending: false,
       }),
       supabase.from('client_visits')
@@ -159,7 +160,7 @@ export default function Clients() {
         .filter(i => OPEN_STATUSES.includes(i.status))
         .reduce((s, i) => s + (Number(i.balance_due) || 0) * (i._rate || 0), 0)
       entry.rankInvoiced = entry.invoices
-        .filter(i => LIVE_STATUSES.includes(i.status))
+        .filter(i => LIVE_STATUSES.includes(i.status) && !i.is_gift_card)
         .reduce((s, i) => s + (Number(i.total_ngn) || (Number(i.total) || 0) * (i._rate || 0)), 0)
     })
     return map

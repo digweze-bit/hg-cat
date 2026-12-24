@@ -4,7 +4,7 @@ import { supabase, fetchAll } from '../lib/supabase'
 import { cacheInvalidate } from '../lib/cache'
 import { auditLog } from '../lib/audit'
 import { CURRENCIES, formatAmount, fetchLiveRates } from '../lib/currencies'
-import { newVoucherCode, withBalance, printVouchers, voucherCardSVG, CARD_FONTS, today, fmtDate } from '../lib/giftVouchers'
+import { newVoucherCode, withBalance, printVouchers, downloadVoucherPDF, voucherCardSVG, CARD_FONTS, today, fmtDate } from '../lib/giftVouchers'
 import { useAuth } from '../components/AuthProvider'
 import { InvoiceModal } from './Sales'
 
@@ -13,7 +13,7 @@ const FILTERS = [
   { id: 'unsold', label: 'Unsold', match: v => v.state === 'unsold' },
   { id: 'active', label: 'Sold, to redeem', match: v => ['sold', 'part-used'].includes(v.state) },
   { id: 'redeemed', label: 'Redeemed', match: v => v.state === 'redeemed' },
-  { id: 'closed', label: 'Expired or void', match: v => ['expired', 'void'].includes(v.state) },
+  { id: 'closed', label: 'Expired or void', match: v => ['expired', 'cancelled', 'void'].includes(v.state) },
 ]
 const STATES = {
   unsold:      ['Unsold', 'badge-gray'],
@@ -21,10 +21,15 @@ const STATES = {
   'part-used': ['Part used', 'badge-amber'],
   redeemed:    ['Redeemed', 'badge-green'],
   expired:     ['Expired', 'badge-red'],
+  cancelled:   ['Invoice cancelled', 'badge-red'],
   void:        ['Void', 'badge-red'],
 }
 const METHODS = ['transfer', 'cash', 'card', 'cheque', 'crypto', 'other']
-const SELECT = '*, clients(name), payments(id,amount,paid_at,invoice_id,invoices(invoice_number,clients(name)))'
+const SELECT = '*, clients(name), sale_invoice:invoices!gift_vouchers_sale_invoice_id_fkey(id,invoice_number,status,amount_paid,balance_due,due_date), payments(id,amount,paid_at,invoice_id,invoices(invoice_number,clients(name)))'
+
+// Money actually received for a card, and what is still owed on its invoice
+const taken = v => v.sale_invoice ? Number(v.sale_invoice.amount_paid) : Number(v.sold_amount || 0)
+const owed = v => v.sale_invoice && v.sale_invoice.status !== 'cancelled' ? Math.max(0, Number(v.sale_invoice.balance_due)) : 0
 
 const buyerName = v => v.clients?.name || v.sold_to_name || ''
 
@@ -34,9 +39,9 @@ function StateBadge({ state }) {
 }
 
 // Totals per currency, never added across currencies
-function sumByCurrency(rows, key) {
+function sumByCurrency(rows, value) {
   const t = {}
-  rows.forEach(v => { t[v.currency] = (t[v.currency] || 0) + Number(v[key] || 0) })
+  rows.forEach(v => { t[v.currency] = (t[v.currency] || 0) + value(v) })
   const parts = Object.entries(t).map(([c, n]) => formatAmount(n, c))
   return parts.length ? parts.join(' + ') : formatAmount(0)
 }
@@ -82,9 +87,11 @@ export default function GiftVouchers() {
   if (loading) return <div style={{ color:'var(--muted)' }}>Loading vouchers{'\u2026'}</div>
 
   const active = vouchers.filter(FILTERS[2].match)
+  const sold = vouchers.filter(v => v.status === 'sold')
   const stats = [
-    ['Unredeemed value', sumByCurrency(active, 'balance')],
-    ['Taken from sales', sumByCurrency(vouchers.filter(v => v.status === 'sold'), 'sold_amount')],
+    ['Unredeemed value', sumByCurrency(active, v => v.balance)],
+    ['Received for cards', sumByCurrency(sold, taken)],
+    ['Owed on card invoices', sumByCurrency(sold.filter(v => owed(v) > 0), owed)],
     ['Unsold vouchers', vouchers.filter(FILTERS[1].match).length],
   ]
 
@@ -93,7 +100,7 @@ export default function GiftVouchers() {
       <div className="page-header flex items-center justify-between" style={{ gap:12, flexWrap:'wrap' }}>
         <div>
           <h1 className="page-title">Gift vouchers</h1>
-          <div className="page-subtitle">Record the sale here. The invoice is raised when the voucher is redeemed.</div>
+          <div className="page-subtitle">Take payment when you sell a card, or invoice the client and let them pay later.</div>
         </div>
         <button className="btn btn-primary" onClick={() => setCreating(true)}>Generate vouchers</button>
       </div>
@@ -138,7 +145,7 @@ export default function GiftVouchers() {
               {shown.map(v => (
                 <tr key={v.id} style={{ cursor:'pointer' }} onClick={() => setOpenId(v.id)}>
                   <td><button style={{ background:'none', border:'none', padding:0, font:'inherit', fontWeight:500, color:'inherit', cursor:'pointer', whiteSpace:'nowrap' }}>{v.code}</button></td>
-                  <td><StateBadge state={v.state} /></td>
+                  <td><StateBadge state={v.state} />{owed(v) > 0 && <div style={{ fontSize:11, color:'var(--amber)', marginTop:3, whiteSpace:'nowrap' }}>Invoice unpaid</div>}</td>
                   <td style={{ textAlign:'right', whiteSpace:'nowrap' }}>{formatAmount(v.amount, v.currency)}</td>
                   <td style={{ textAlign:'right', whiteSpace:'nowrap' }}>{v.status === 'sold' ? formatAmount(v.balance, v.currency) : '\u2013'}</td>
                   <td>{buyerName(v) || '\u2013'}</td>
@@ -244,11 +251,31 @@ function VoucherModal({ voucher: v, clients, userId, onClose, onChange }) {
   const canRedeem = ['sold', 'part-used'].includes(v.state)
 
   async function undoSale() {
-    if (!confirm(`Undo the sale of ${v.code}? The buyer and payment details will be cleared.`)) return
-    await run('voucher.sale_undone', () => update({
-      status:'unsold', sold_to_client_id:null, sold_to_name:null, sold_on:null, sold_amount:null, sold_method:null, sold_reference:null, sold_by:null,
-    }))
+    if (!confirm(`Undo the sale of ${v.code}? The buyer and payment details will be cleared${v.sale_invoice ? `, and invoice ${v.sale_invoice.invoice_number} will be cancelled` : ''}.`)) return
+    await run('voucher.sale_undone', () => supabase.rpc('undo_voucher_sale', { p_voucher: v.id }))
+    cacheInvalidate('invoices')
   }
+  async function sell({ invoice, ...fields }) {
+    const ok = await run(invoice ? 'voucher.invoiced' : 'voucher.sold', async () => {
+      if (!invoice) return update({ ...fields, status:'sold', sold_by:userId })
+      const rate = v.currency === 'NGN' ? 1 : (await fetchLiveRates())[v.currency]
+      return supabase.rpc('sell_voucher_on_invoice', {
+        p_voucher: v.id, p_client: fields.sold_to_client_id, p_amount: fields.sold_amount, p_issue: fields.sold_on,
+        p_due: invoice.due_date, p_rate: rate, p_recipient: fields.recipient_name,
+      })
+    })
+    if (invoice) cacheInvalidate('invoices')
+    if (ok) setPanel(null)
+  }
+  const [making, setMaking] = useState(false)
+  async function download() {
+    setMaking(true)
+    try { await downloadVoucherPDF(v) }
+    catch (err) { alert('Could not make the PDF: ' + err.message) }
+    finally { setMaking(false) }
+  }
+  const openInvoice = id => navigate('/admin/sales', { state:{ openInvoiceId:id } })
+
   async function voidVoucher() {
     if (!confirm(`Void ${v.code}? It can no longer be sold or redeemed.`)) return
     await run('voucher.voided', () => update({ status:'void' }))
@@ -270,6 +297,12 @@ function VoucherModal({ voucher: v, clients, userId, onClose, onChange }) {
     v.recipient_name && ['Recipient', v.recipient_name],
     v.sold_on && ['Buyer', buyerName(v) || 'Not recorded'],
     v.sold_on && ['Sold', `${fmtDate(v.sold_on)} for ${formatAmount(v.sold_amount, v.currency)}${v.sold_method ? ', ' + v.sold_method : ''}${v.sold_reference ? ', ref ' + v.sold_reference : ''}`],
+    v.sale_invoice && ['Invoice', <>
+      <button style={{ background:'none', border:'none', padding:0, font:'inherit', textDecoration:'underline', color:'inherit', cursor:'pointer' }}
+        onClick={() => openInvoice(v.sale_invoice.id)}>{v.sale_invoice.invoice_number}</button>
+      {v.sale_invoice.status === 'cancelled' ? ', cancelled' : owed(v) > 0
+        ? `, ${formatAmount(owed(v), v.currency)} unpaid${v.sale_invoice.due_date ? ', due ' + fmtDate(v.sale_invoice.due_date) : ''}` : ', paid'}
+    </>],
     v.notes && ['Notes', v.notes],
   ].filter(Boolean)
 
@@ -289,7 +322,7 @@ function VoucherModal({ voucher: v, clients, userId, onClose, onChange }) {
         </div>
         {panel === 'sell' ? (
           <SellForm voucher={v} clients={clients} busy={busy} onCancel={() => setPanel(null)}
-            onSave={async fields => { if (await run('voucher.sold', () => update({ ...fields, status:'sold', sold_by:userId }))) setPanel(null) }} />
+            onSave={sell} />
         ) : panel === 'edit' ? (
           <EditForm voucher={v} busy={busy} onCancel={() => setPanel(null)}
             onSave={async fields => { if (await run('voucher.updated', () => update(fields))) setPanel(null) }} />
@@ -312,7 +345,7 @@ function VoucherModal({ voucher: v, clients, userId, onClose, onChange }) {
                     <div key={p.id} style={{ display:'flex', gap:12, alignItems:'center', padding:'8px 0', borderTop:'1px solid var(--line-soft)', fontSize:13 }}>
                       <div style={{ flex:1, minWidth:0 }}>
                         <button style={{ background:'none', border:'none', padding:0, font:'inherit', textDecoration:'underline', color:'inherit', cursor:'pointer' }}
-                          onClick={() => navigate('/admin/sales', { state:{ openInvoiceId:p.invoice_id } })}>{p.invoices?.invoice_number}</button>
+                          onClick={() => openInvoice(p.invoice_id)}>{p.invoices?.invoice_number}</button>
                         <div style={{ color:'var(--muted)', fontSize:12 }}>{[p.invoices?.clients?.name, fmtDate(p.paid_at)].filter(Boolean).join(', ')}</div>
                       </div>
                       <div>{formatAmount(p.amount, v.currency)}</div>
@@ -321,16 +354,18 @@ function VoucherModal({ voucher: v, clients, userId, onClose, onChange }) {
                   ))}
                 </div>
               )}
+              {v.state === 'cancelled' && <div style={{ marginTop:16, fontSize:13, color:'var(--red)' }}>The invoice for this card was cancelled, so it can{'\u2019'}t be redeemed.</div>}
               {v.state === 'expired' && <div style={{ marginTop:16, fontSize:13, color:'var(--red)' }}>This voucher has expired. To accept it anyway, edit it and extend the expiry date.</div>}
             </div>
             <div className="modal-footer" style={{ flexWrap:'wrap' }}>
               <div style={{ display:'flex', gap:4, marginRight:'auto', flexWrap:'wrap' }}>
                 {v.status !== 'void' && <button className="btn btn-ghost btn-sm" onClick={() => setPanel('edit')}>Edit</button>}
                 {v.status === 'sold' && !used && <button className="btn btn-ghost btn-sm" disabled={busy} onClick={undoSale}>Undo sale</button>}
-                {v.status !== 'void' && !used && <button className="btn btn-ghost btn-sm" disabled={busy} onClick={voidVoucher}>Void</button>}
+                {v.status !== 'void' && !used && !v.sale_invoice && <button className="btn btn-ghost btn-sm" disabled={busy} onClick={voidVoucher}>Void</button>}
                 {v.status === 'unsold' && <button className="btn btn-ghost btn-sm" style={{ color:'var(--red)' }} disabled={busy} onClick={remove}>Delete</button>}
               </div>
               {v.status !== 'void' && <button className="btn btn-outline" onClick={() => printVouchers([v])}>Print</button>}
+              {v.status !== 'void' && <button className="btn btn-outline" disabled={making} onClick={download}>{making ? 'Preparing\u2026' : 'Download PDF'}</button>}
               {v.status === 'unsold' && <button className="btn btn-primary" onClick={() => setPanel('sell')}>Sell</button>}
               {canRedeem && <button className="btn btn-primary" onClick={() => setPanel('redeem')}>Redeem</button>}
             </div>
@@ -344,8 +379,9 @@ function VoucherModal({ voucher: v, clients, userId, onClose, onChange }) {
 function SellForm({ voucher: v, clients, busy, onCancel, onSave }) {
   const [buyer, setBuyer] = useState('')
   const [clientId, setClientId] = useState(null)
+  const [onInvoice, setOnInvoice] = useState(false)
   const [form, setForm] = useState({
-    sold_amount: String(v.amount), sold_method:'transfer', sold_on: today(), sold_reference:'', recipient_name: v.recipient_name || '',
+    sold_amount: String(v.amount), sold_method:'transfer', sold_on: today(), sold_reference:'', due_date:'', recipient_name: v.recipient_name || '',
   })
   const set = key => e => setForm(f => ({ ...f, [key]: e.target.value }))
   const q = buyer.trim().toLowerCase()
@@ -353,9 +389,13 @@ function SellForm({ voucher: v, clients, busy, onCancel, onSave }) {
 
   function save() {
     if (!q) return alert('Enter who bought the voucher')
+    if (onInvoice && !clientId) return alert('Pick the client from the list so the invoice can be raised. Add new clients on the Clients page first.')
+    if (onInvoice && !(Number(form.sold_amount) > 0)) return alert('Enter the amount to invoice')
+    if (onInvoice && form.due_date && form.due_date < form.sold_on) return alert('The due date is before the invoice date')
     if (form.sold_amount === '' || !(Number(form.sold_amount) >= 0)) return alert('Enter the amount paid')
     if (!form.sold_on) return alert('Enter the sale date')
     onSave({
+      invoice: onInvoice ? { due_date: form.due_date || null } : null,
       sold_to_client_id: clientId, sold_to_name: buyer.trim(),
       sold_amount: Number(form.sold_amount), sold_method: form.sold_method, sold_on: form.sold_on,
       sold_reference: form.sold_reference.trim() || null, recipient_name: form.recipient_name.trim() || null,
@@ -366,8 +406,17 @@ function SellForm({ voucher: v, clients, busy, onCancel, onSave }) {
     <>
       <div className="modal-body" style={{ display:'flex', flexDirection:'column', gap:14 }}>
         <div>
-          <label className="form-group"><span className="form-label">Buyer</span>
-            <input className="form-input" autoFocus placeholder="Search clients or type a name" value={buyer}
+          <div style={{ display:'flex', gap:8, flexWrap:'wrap' }}>
+            {[[false, 'Receive payment now'], [true, 'Invoice, pay later']].map(([value, label]) => (
+              <button key={label} className={`btn btn-sm ${onInvoice === value ? 'btn-primary' : 'btn-outline'}`}
+                aria-pressed={onInvoice === value} onClick={() => setOnInvoice(value)}>{label}</button>
+            ))}
+          </div>
+          {onInvoice && <div style={{ fontSize:12, color:'var(--muted)', marginTop:8 }}>Raises an invoice for the card. The card can be used straight away, before the invoice is paid.</div>}
+        </div>
+        <div>
+          <label className="form-group"><span className="form-label">{onInvoice ? 'Client' : 'Buyer'}</span>
+            <input className="form-input" autoFocus placeholder={onInvoice ? 'Search clients' : 'Search clients or type a name'} value={buyer}
               onChange={e => { setBuyer(e.target.value); setClientId(null) }} /></label>
           {clientId && <div style={{ fontSize:12, color:'var(--green)', marginTop:4 }}>Linked to client record</div>}
           {matches.length > 0 && (
@@ -380,25 +429,27 @@ function SellForm({ voucher: v, clients, busy, onCancel, onSave }) {
           )}
         </div>
         <div className="form-row">
-          <label className="form-group"><span className="form-label">Amount paid ({v.currency})</span>
+          <label className="form-group"><span className="form-label">{onInvoice ? 'Amount to invoice' : 'Amount paid'} ({v.currency})</span>
             <input className="form-input" type="number" min="0" step="any" value={form.sold_amount} onChange={set('sold_amount')} /></label>
-          <label className="form-group"><span className="form-label">Method</span>
+          {onInvoice ? <label className="form-group"><span className="form-label">Due date (optional)</span>
+            <input className="form-input" type="date" min={form.sold_on} value={form.due_date} onChange={set('due_date')} /></label>
+          : <label className="form-group"><span className="form-label">Method</span>
             <select className="form-select" value={form.sold_method} onChange={set('sold_method')}>
               {METHODS.map(m => <option key={m} value={m}>{m[0].toUpperCase() + m.slice(1)}</option>)}
-            </select></label>
+            </select></label>}
         </div>
         <div className="form-row">
-          <label className="form-group"><span className="form-label">Date</span>
+          <label className="form-group"><span className="form-label">{onInvoice ? 'Invoice date' : 'Date'}</span>
             <input className="form-input" type="date" value={form.sold_on} onChange={set('sold_on')} /></label>
-          <label className="form-group"><span className="form-label">Payment reference (optional)</span>
-            <input className="form-input" value={form.sold_reference} onChange={set('sold_reference')} /></label>
+          {!onInvoice && <label className="form-group"><span className="form-label">Payment reference (optional)</span>
+            <input className="form-input" value={form.sold_reference} onChange={set('sold_reference')} /></label>}
         </div>
         <label className="form-group"><span className="form-label">Recipient (optional)</span>
           <input className="form-input" value={form.recipient_name} onChange={set('recipient_name')} /></label>
       </div>
       <div className="modal-footer">
         <button className="btn btn-outline" onClick={onCancel}>Back</button>
-        <button className="btn btn-primary" disabled={busy} onClick={save}>{busy ? 'Saving\u2026' : 'Record sale'}</button>
+        <button className="btn btn-primary" disabled={busy} onClick={save}>{busy ? 'Saving\u2026' : onInvoice ? 'Create invoice' : 'Record sale'}</button>
       </div>
     </>
   )
@@ -457,7 +508,7 @@ function RedeemModal({ voucher: v, userId, onClose, onDone }) {
     fetchLiveRates().then(setRates)
     fetchAll('invoices', {
       select:'id,invoice_number,total,balance_due,currency,status,created_at,clients(name)', order:'id', cache:false,
-      filters:[['status', 'in', '(draft,sent,partial)'], ['currency', 'eq', v.currency], ['balance_due', 'gt', 0]],
+      filters:[['status', 'in', '(draft,sent,partial)'], ['currency', 'eq', v.currency], ['balance_due', 'gt', 0], ['is_gift_card', 'eq', false]],
     }).then(rows => setInvoices(rows.sort((a, b) => b.created_at.localeCompare(a.created_at))))
       .catch(err => { alert('Could not load invoices: ' + err.message); setInvoices([]) })
   }, [v.currency])

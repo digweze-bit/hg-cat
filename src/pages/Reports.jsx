@@ -191,7 +191,8 @@ export default function Reports() {
   }, [artworks, consignors])
 
   // Flatten invoice lines once, resolving artist/consignor from the linked artwork
-  const items = useMemo(() => invoices.flatMap(inv =>
+  // Gift card invoices count towards what is owed, not sales: the sale counts when the card is redeemed
+  const items = useMemo(() => invoices.filter(inv => !inv.is_gift_card).flatMap(inv =>
     (inv.invoice_items || []).map(it => {
       const aw = artworkMap[it.artwork_id]
       return {

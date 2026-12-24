@@ -63,7 +63,7 @@ export default function CRM() {
       supabase.from('prospects').select('*').neq('status','converted').order('created_at',{ascending:false}).then(r=>r.data||[]),
       supabase.from('client_visits').select('*, clients(name), prospects(name)').order('visit_date',{ascending:false}).limit(500).then(r=>r.data||[]),
       supabase.from('client_interests').select('*, clients(name, phone, phone_mobile), prospects(name, phone)').order('created_at',{ascending:false}).then(r=>r.data||[]),
-      supabase.from('invoices').select('id,invoice_number,client_id,total,currency,status,issue_date,amount_paid,balance_due').order('issue_date',{ascending:false}).limit(500).then(r=>r.data||[]),
+      supabase.from('invoices').select('id,invoice_number,client_id,total,currency,status,issue_date,amount_paid,balance_due,is_gift_card').order('issue_date',{ascending:false}).limit(500).then(r=>r.data||[]),
       supabase.from('artworks').select('id,title,artist_id,medium,price,tags,availability').eq('availability','Available').limit(500).then(r=>r.data||[]),
       supabase.from('artists').select('id,name').order('name').then(r=>r.data||[]),
     ])
@@ -99,7 +99,7 @@ export default function CRM() {
       // Purchases
       const cInvoices = invoices.filter(i => i.client_id === c.id)
       score += cInvoices.length * 8
-      const totalSpend = cInvoices.reduce((s, i) => s + Number(i.total || 0), 0)
+      const totalSpend = cInvoices.reduce((s, i) => s + (i.is_gift_card ? 0 : Number(i.total || 0)), 0)
       if (totalSpend > 10000000) score += 20
       else if (totalSpend > 5000000) score += 12
       else if (totalSpend > 1000000) score += 6

@@ -388,8 +388,9 @@ function InvoiceList({ invoices, onOpen, onRefresh }) {
 
   // Summary stats for filtered set
   const stats = useMemo(() => ({
-    total:   filtered.reduce((s,i) => s + (i.total_ngn||i.total||0), 0),
-    paid:    filtered.reduce((s,i) => s + (i.amount_paid||0), 0),
+    // Gift card invoices count towards what is owed, not sales: the sale counts when the card is redeemed
+    total:   filtered.reduce((s,i) => s + (i.is_gift_card ? 0 : i.total_ngn||i.total||0), 0),
+    paid:    filtered.reduce((s,i) => s + (i.is_gift_card ? 0 : i.amount_paid||0), 0),
     balance: filtered.reduce((s,i) => s + (i.balance_due||0), 0),
     count:   filtered.length,
   }), [filtered])
@@ -406,7 +407,7 @@ function InvoiceList({ invoices, onOpen, onRefresh }) {
         <select className="form-select" style={{ width:140 }} value={sortKey} onChange={e=>setSortKey(e.target.value)}>
           {SORTS.map(s => <option key={s.key} value={s.key}>{s.key === sortKey ? '\u2713 ' : ''}{s.label}</option>)}
         </select>
-        <span style={{ fontSize:12, color:'var(--muted)', marginLeft:4 }}>{filtered.length} invoices</span>
+        <span style={{ fontSize:12, color:'var(--muted)', marginLeft:4 }}>{filtered.length} invoices{filtered.some(i => i.is_gift_card) && '. Gift card invoices are left out of the total and paid sums until the card is redeemed'}</span>
       </div>
       <div className="card">
         <div className="table-wrap">
@@ -1172,7 +1173,8 @@ function PaymentList({ invoices, rates }) {
     return all
   }, [invoices])
 
-  const paidInvoices = invoices.filter(i => ['paid','partial'].includes(i.status))
+  // Gift card invoices are left out: the sale counts when the card is redeemed
+  const paidInvoices = invoices.filter(i => ['paid','partial'].includes(i.status) && !i.is_gift_card)
   const totalNGN = paidInvoices.reduce((s,i) => s + Number(i.amount_paid||0) * (i.currency==='NGN'?1:(rates[i.currency]||1)), 0)
 
   return (

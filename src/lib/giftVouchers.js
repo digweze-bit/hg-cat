@@ -22,6 +22,7 @@ export function withBalance(v) {
   let state = v.status
   if (v.status === 'sold') {
     if (balance <= 0) state = 'redeemed'
+    else if (v.sale_invoice?.status === 'cancelled') state = 'cancelled'
     else if (v.expires_on && v.expires_on < today()) state = 'expired'
     else if (used > 0) state = 'part-used'
   }
@@ -54,6 +55,39 @@ export function voucherCardSVG(v) {
     ${line('298C AKIN OLUGBADE STREET, VICTORIA ISLAND', 884, 21, 668)}
     <text x="768" y="948" font-size="18" text-anchor="middle" letter-spacing="2.5" fill="#6b6760" xml:space="preserve">${esc(foot)}</text>
   </svg>`
+}
+
+// Light PDF of one card, small enough to email or WhatsApp: a 300 dpi image on a
+// 6 x 4 in page. An SVG drawn to a canvas can't see the page's fonts, so they are
+// embedded, cut down to a fixed set of characters. (Fixed, so that voucher codes
+// are never sent to Google.)
+const PDF_FONTS = CARD_FONTS + '&text=' + encodeURIComponent(
+  'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789 ,.-\u00B7\u20A6$\u00A3\u20AC\u20B5\u00A5')
+
+const dataURL = blob => new Promise((res, rej) => {
+  const r = new FileReader(); r.onload = () => res(r.result); r.onerror = rej; r.readAsDataURL(blob)
+})
+const get = async url => { const r = await fetch(url); if (!r.ok) throw new Error('Could not load the card fonts'); return r }
+
+export async function downloadVoucherPDF(v) {
+  let css = await (await get(PDF_FONTS)).text()
+  for (const url of new Set(css.match(/https:[^)'"]+/g))) {
+    css = css.replaceAll(url, await dataURL(await (await get(url)).blob()))
+  }
+  const svg = voucherCardSVG(v).replace('<svg ', '<svg width="1800" height="1200" ').replace('<rect', `<style>${css}</style><rect`)
+  const img = new Image()
+  img.src = 'data:image/svg+xml;charset=utf-8,' + encodeURIComponent(svg)
+  await img.decode()
+  const canvas = Object.assign(document.createElement('canvas'), { width: 1800, height: 1200 })
+  const ctx = canvas.getContext('2d')
+  // Embedded fonts can miss the first draw, so draw, wait, and draw again
+  ctx.drawImage(img, 0, 0)
+  await new Promise(res => setTimeout(res, 150))
+  ctx.drawImage(img, 0, 0)
+  const { default: jsPDF } = await import('jspdf')
+  const pdf = new jsPDF({ orientation: 'landscape', unit: 'in', format: [6, 4] })
+  pdf.addImage(canvas.toDataURL('image/jpeg', 0.88), 'JPEG', 0, 0, 6, 4)
+  pdf.save(`Hourglass gift card ${v.code}.pdf`)
 }
 
 // One 6 x 4 in page per card
