@@ -8,6 +8,7 @@ const ACTION_LABELS = {
   'invoice.created':   { label: 'Invoice created',    color: 'var(--green,#27ae60)' },
   'invoice.deleted':   { label: 'Invoice deleted',    color: 'var(--red,#c0392b)' },
   'payment.added':     { label: 'Payment added',      color: 'var(--green,#27ae60)' },
+  'invoice.status_changed': { label: 'Invoice status changed', color: 'var(--amber,#b8862a)' },
   'payment.deleted':   { label: 'Payment deleted',    color: 'var(--red,#c0392b)' },
   'artwork.collected': { label: 'Artwork collected',  color: 'var(--green,#27ae60)' },
   'client.created':    { label: 'Client created',     color: 'var(--green,#27ae60)' },

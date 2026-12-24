@@ -1817,7 +1817,16 @@ function InvoiceDetail({ invoice: inv, clients, rates, userId, onClose, onSave, 
   }
 
   async function updateStatus(status) {
-    await supabase.from('invoices').update({ status, updated_at: new Date().toISOString() }).eq('id', inv.id)
+    // Payments already set the status; this button must not undo that. Reads the
+    // invoice fresh, as this window may have opened before it was paid.
+    const { data: now, error: readError } = await supabase.from('invoices').select('total, amount_paid').eq('id', inv.id).single()
+    if (readError) return alert('Failed to update status: ' + readError.message)
+    if (['draft','sent','partial'].includes(status) && Number(now.total) > 0 && Number(now.amount_paid) >= Number(now.total)) {
+      return alert(`${inv.invoice_number} is fully paid, so it can't be marked "${status}".\n\nIf the payment is wrong, edit or delete it and the status will update by itself.`)
+    }
+    const { error } = await supabase.from('invoices').update({ status, updated_at: new Date().toISOString() }).eq('id', inv.id)
+    if (error) return alert('Failed to update status: ' + error.message)
+    auditLog('invoice.status_changed', { entityType:'invoice', entityId:inv.id, entityLabel:inv.invoice_number, metadata:{ from: inv.status, to: status } })
     cacheInvalidate('invoices')
     onSave(); onClose()
   }
