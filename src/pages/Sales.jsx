@@ -214,7 +214,7 @@ export default function Sales() {
       {modal === 'invoice-detail' && activeInvoice && (
         <InvoiceDetail
           key={detailKey}
-          invoice={activeInvoice}
+          invoice={invoices.find(i => i.id === activeInvoice.id) || activeInvoice}
           clients={clients}
           rates={rates}
           userId={user?.id}
@@ -1778,9 +1778,10 @@ function InvoiceDetail({ invoice: inv, clients, rates, userId, onClose, onSave, 
     if (!confirm('Delete this payment record? The invoice balance will be recalculated.')) return
     setSaving(true)
     try {
-      await supabase.from('payments').delete().eq('id', paymentId)
-      await supabase.from('payments').delete().eq('id', paymentId)
+      const { error } = await supabase.from('payments').delete().eq('id', paymentId)
+      if (error) throw error
       auditLog('payment.deleted', { entityType:'payment', entityId:paymentId, entityLabel:inv.invoice_number })
+      onSave()
     } catch (err) {
       alert('Failed to delete payment: ' + err.message)
     } finally { setSaving(false) }
