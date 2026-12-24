@@ -1198,7 +1198,8 @@ function PaymentList({ invoices, rates }) {
 
 // \u2500\u2500 CLIENT MODAL \u2014 shared with the Clients page, see components/ClientModal
 // \u2500\u2500 INVOICE MODAL (create new) \u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500
-function InvoiceModal({ clients, artworks, artists = [], artistMap, books, rates, userId, bankAccounts = [], onClose, onSave, editInvoice=null }) {
+// Also used by the Gift vouchers page: onSave receives the invoice when one is created
+export function InvoiceModal({ clients, artworks, artists = [], artistMap, books, rates, userId, bankAccounts = [], onClose, onSave, editInvoice=null, initialCurrency='NGN', lockCurrency=false }) {
   const isEdit = !!editInvoice
   const [bankAccts, setBankAccts] = useState([])
   useEffect(() => { supabase.from('bank_accounts').select('*').order('is_default',{ascending:false}).order('account_name').then(({data})=>setBankAccts(data||[])) }, [])
@@ -1217,9 +1218,9 @@ function InvoiceModal({ clients, artworks, artists = [], artistMap, books, rates
     keep_currency:  editInvoice.keep_currency ?? (editInvoice.currency !== 'NGN'),
     fixed_rate:     editInvoice.exchange_rate || null,
   } : {
-    client_id:'', currency:'NGN', discount_type:'none', discount_value:0,
+    client_id:'', currency:initialCurrency, discount_type:'none', discount_value:0,
     vat_rate:0, issue_date: new Date().toISOString().split('T')[0],
-    due_date:'', notes:'', terms:'', bank_account_id: '', keep_currency:false, fixed_rate:null,
+    due_date:'', notes:'', terms:'', bank_account_id: '', keep_currency:initialCurrency !== 'NGN', fixed_rate:null,
   })
   const [items, setItems] = useState([]) // { artwork_id, title, artist_name, year, medium, dimensions, unit_price, quantity:1, discount:0 }
   const [artworkSearch, setArtworkSearch] = useState('')
@@ -1393,7 +1394,7 @@ function InvoiceModal({ clients, artworks, artists = [], artistMap, books, rates
         consignor_name: it.consignor_name || null,
       })))
 
-      onSave(); onClose()
+      onSave(inv); onClose()
     } catch (err) {
       alert('Failed: ' + err.message)
     } finally {
@@ -1576,7 +1577,7 @@ function InvoiceModal({ clients, artworks, artists = [], artistMap, books, rates
             </div>
             <div className="form-group">
               <label className="form-label">Invoice currency</label>
-              <select className="form-select" value={form.currency} onChange={e=>setForm(f=>({...f, currency:e.target.value, keep_currency: e.target.value !== 'NGN', fixed_rate:null }))}>
+              <select className="form-select" value={form.currency} disabled={lockCurrency} onChange={e=>setForm(f=>({...f, currency:e.target.value, keep_currency: e.target.value !== 'NGN', fixed_rate:null }))}>
                 {CURRENCIES.map(c => <option key={c.code} value={c.code}>{c.code} {'\u2014'} {c.name}</option>)}
               </select>
             </div>
@@ -1756,7 +1757,7 @@ function InvoiceDetail({ invoice: inv, clients, rates, userId, onClose, onSave, 
     setSaving(true)
     try {
       const payRate = rates[updates.currency] || 1
-      await supabase.from('payments').update({
+      const { error } = await supabase.from('payments').update({
         amount: parseFloat(updates.amount),
         currency: updates.currency,
         exchange_rate: payRate,
@@ -1766,6 +1767,7 @@ function InvoiceDetail({ invoice: inv, clients, rates, userId, onClose, onSave, 
         reference: updates.reference,
         notes: updates.notes,
       }).eq('id', paymentId)
+      if (error) throw error
       onSave()
     } catch (err) {
       alert('Failed to update payment: ' + err.message)
@@ -2060,7 +2062,8 @@ function InvoiceDetail({ invoice: inv, clients, rates, userId, onClose, onSave, 
                         <div style={{ color:'var(--muted)', fontSize:11 }}>
                           {p.currency !== 'NGN' && `\u2248 \u20A6${Number(p.amount_ngn).toLocaleString('en-NG',{maximumFractionDigits:0})}`}
                         </div>
-                        <button onClick={() => setEditingPayment(p.id)} style={{ background:'none', border:'none', cursor:'pointer', color:'var(--muted)', fontSize:12 }}>Edit</button>
+                        {/* Voucher payments are fixed; delete one to put its value back on the voucher */}
+                        {!p.voucher_id && <button onClick={() => setEditingPayment(p.id)} style={{ background:'none', border:'none', cursor:'pointer', color:'var(--muted)', fontSize:12 }}>Edit</button>}
                         <button onClick={() => deletePayment(p.id)} style={{ background:'none', border:'none', cursor:'pointer', color:'var(--red,#c0392b)', fontSize:12 }}>Delete</button>
                       </div>
                     </div>

@@ -15,6 +15,7 @@ const NAV = [
   { path: '/admin/archive', label: 'Live Archive', icon: '\u25C8' },
   { section: 'Commerce' },
   { path: '/admin/sales', label: 'Sales & Invoices', icon: '\u25D1' },
+  { path: '/admin/gift-vouchers', label: 'Gift vouchers', icon: '\u25C7' },
   { path: '/admin/shop', label: 'Online Shop', icon: '\u25A2', badge: 'shop' },
   { path: '/admin/safekeeping', label: 'Safekeeping', icon: '\u25C8' },
   { path: '/admin/crm', label: 'CRM', icon: '\u25C7' },
@@ -116,6 +117,7 @@ export default function AdminLayout() {
              location.pathname.includes('artworks') ? 'Artworks' :
              location.pathname.includes('archive') ? 'Live Archive' :
              location.pathname.includes('sales') ? 'Sales & Invoices' :
+             location.pathname.includes('gift-vouchers') ? 'Gift vouchers' :
              location.pathname.includes('shop') ? 'Online Shop' :
              location.pathname.includes('consignors') ? 'Consignors' :
              location.pathname.includes('loanees') ? 'Loanees' :

@@ -44,6 +44,7 @@ const BookPage     = lazy(() => import('./pages/BookPage'))
 const FormSign     = lazy(() => import('./pages/FormSign'))
 const CatalogueBuilder = lazy(() => import('./pages/CatalogueBuilder'))
 const Shop         = lazy(() => import('./pages/Shop'))
+const GiftVouchers = lazy(() => import('./pages/GiftVouchers'))
 const ShopListing  = lazy(() => import('./pages/ShopListing'))
 const ShopOrder    = lazy(() => import('./pages/ShopOrder'))
 
@@ -104,6 +105,7 @@ export default function App() {
                 <Route path="archive" element={<Archive />} />
 
                 <Route path="sales" element={<Sales />} />
+                <Route path="gift-vouchers" element={<GiftVouchers />} />
                 <Route path="shop" element={<Shop />} />
                 <Route path="clients" element={<Clients />} />
                 <Route path="safekeeping" element={<Safekeeping />} />
