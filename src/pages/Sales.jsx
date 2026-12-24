@@ -1948,9 +1948,11 @@ function InvoiceDetail({ invoice: inv, clients, rates, userId, onClose, onSave, 
               <button className="btn btn-ghost btn-sm" style={{ color:'var(--red,#c0392b)' }}
                 onClick={async () => {
                   if (!confirm(inv.amount_paid > 0 ? 'This invoice has recorded payments. Permanently delete anyway? This cannot be undone.' : 'Permanently delete this invoice? This cannot be undone.')) return
-                  await supabase.from('invoices').delete().eq('id', inv.id)
-                  await supabase.from('invoices').delete().eq('id', inv.id)
+                  const { error } = await supabase.from('invoices').delete().eq('id', inv.id)
+                  if (error) return alert('Failed to delete invoice: ' + error.message)
                   auditLog('invoice.deleted', { entityType:'invoice', entityId:inv.id, entityLabel:inv.invoice_number })
+                  cacheInvalidate('invoices')
+                  onSave(); onClose()
                 }}>Delete</button>
             )}
             <button className="btn btn-ghost btn-icon" onClick={onClose}>{'\u2715'}</button>
