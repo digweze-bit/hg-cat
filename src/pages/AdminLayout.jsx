@@ -4,37 +4,35 @@ import { useAuth } from '../components/AuthProvider'
 import { supabase } from '../lib/supabase'
 
 const NAV = [
-  { section: 'Catalogue' },
   { path: '/admin', label: 'Dashboard', icon: '\u25A4' },
   { path: '/admin/clients', label: 'Clients', icon: '\u25D3' },
   { path: '/admin/artists', label: 'Artists', icon: '\u25CE' },
-  { path: '/admin/artworks', label: 'Artworks', icon: '\u25FB' },
-  { path: '/admin/batch-upload', label: 'Batch upload', icon: '\u25A4' },
-  { path: '/admin/stock-take', label: 'Stock take', icon: '\u2611' },
-  { section: 'Archive' },
-  { path: '/admin/archive', label: 'Live Archive', icon: '\u25C8' },
+  // Batch upload is reached from the button on the Artworks page
+  { path: '/admin/artworks', label: 'Artworks', icon: '\u25FB', also: '/admin/batch-upload' },
+  { path: '/admin/search', label: 'Search', icon: '\u2315' },
   { section: 'Commerce' },
   { path: '/admin/sales', label: 'Sales & Invoices', icon: '\u25D1' },
-  { path: '/admin/gift-vouchers', label: 'Gift vouchers', icon: '\u25C7' },
-  { path: '/admin/shop', label: 'Online Shop', icon: '\u25A2', badge: 'shop' },
-  { path: '/admin/safekeeping', label: 'Safekeeping', icon: '\u25C8' },
   { path: '/admin/crm', label: 'CRM', icon: '\u25C7' },
-  { path: '/admin/audit-log', label: 'Activity log', icon: '\u25A6' },
-
-
-  { path: '/admin/search', label: 'Search', icon: '\u2315' },
+  { path: '/admin/shop', label: 'Online Shop', icon: '\u25A2', badge: 'shop' },
+  { path: '/admin/gift-vouchers', label: 'Gift Vouchers', icon: '\u25C7' },
+  { section: 'Art Management' },
   { path: '/admin/consignors', label: 'Consignors', icon: '\u25D0' },
   { path: '/admin/loanees', label: 'Loanees', icon: '\u25D1' },
-  { path: '/admin/books', label: 'Books', icon: '\u25A3' },
-  { path: '/admin/catalogue', label: 'Catalogue', icon: '\u25A4' },
+  { path: '/admin/safekeeping', label: 'Safekeeping', icon: '\u25C8' },
+  { path: '/admin/stock-take', label: 'Stock Taking', icon: '\u2611' },
+  { section: 'Gallery Tools' },
+  { path: '/admin/catalogue', label: 'Catalogues', icon: '\u25A4' },
+  { path: '/admin/certificates', label: 'Certificates', icon: '\u25C7' },
   { path: '/admin/forms', label: 'Forms', icon: '\u25FB' },
   { path: '/admin/reports', label: 'Reports', icon: '\u25E7' },
-  { path: '/admin/certificates', label: 'Certificates', icon: '\u25C7' },
-  { section: 'Media' },
-  { path: '/admin/media', label: 'Social & Newsletter', icon: '◱' },
+  { section: 'Archive & Media' },
+  { path: '/admin/archive', label: 'Live Archive', icon: '\u25C8' },
+  { path: '/admin/books', label: 'Books', icon: '\u25A3' },
+  { path: '/admin/media', label: 'Social & Newsletter', icon: '\u25F1' },
   { section: 'Admin' },
   { path: '/admin/jobs', label: 'Team jobs', icon: '\u2611', badge: 'jobs' },
   { path: '/admin/hr', label: 'Job Check', icon: '\uD83D\uDCCB' },
+  { path: '/admin/audit-log', label: 'Activity log', icon: '\u25A6' },
   { path: '/admin/settings', label: 'Settings', icon: '\u2699' },
   { path: '/admin/users', label: 'Staff users', icon: '\u25C9', badge: 'staff' },
 ]
@@ -48,10 +46,12 @@ export default function AdminLayout() {
   const jobsCount = useJobsCount(profile?.id)
   const staffCount = useStaffCount(profile?.role === 'admin')
 
-  const isActive = (path) => {
+  const isActive = ({ path, also }) => {
     if (path === '/admin') return location.pathname === '/admin'
-    return location.pathname.startsWith(path)
+    return location.pathname.startsWith(path) || (!!also && location.pathname.startsWith(also))
   }
+  const pageTitle = location.pathname.startsWith('/admin/batch-upload') ? 'Batch upload'
+    : NAV.find(item => item.path && isActive(item))?.label || ''
 
   return (
     <div className="admin-layout">
@@ -69,8 +69,8 @@ export default function AdminLayout() {
             )
             return (
               <div
-                key={item.path}
-                className={`nav-item ${isActive(item.path) ? 'active' : ''}`}
+                key={i}
+                className={`nav-item ${isActive(item) ? 'active' : ''}`}
                 onClick={() => navigate(item.path)}
               >
                 <span style={{ fontSize:14, opacity:.8 }}>{item.icon}</span>
@@ -112,22 +112,7 @@ export default function AdminLayout() {
         <div className="admin-topbar">
           <button className="hamburger" onClick={() => setSidebarOpen(true)}><span /><span /><span /></button>
           <div style={{ fontSize:13, color:'var(--muted)' }}>
-            {location.pathname === '/admin' ? 'Dashboard' :
-             location.pathname.includes('artists') ? 'Artists' :
-             location.pathname.includes('artworks') ? 'Artworks' :
-             location.pathname.includes('archive') ? 'Live Archive' :
-             location.pathname.includes('sales') ? 'Sales & Invoices' :
-             location.pathname.includes('gift-vouchers') ? 'Gift vouchers' :
-             location.pathname.includes('shop') ? 'Online Shop' :
-             location.pathname.includes('consignors') ? 'Consignors' :
-             location.pathname.includes('loanees') ? 'Loanees' :
-             location.pathname.includes('books') ? 'Books' :
-             location.pathname.includes('forms') ? 'Forms' :
-             location.pathname.includes('media') ? 'Media' :
-             location.pathname.includes('certificates') ? 'Certificates' :
-             location.pathname.includes('users') ? 'Staff Users' :
-             location.pathname.includes('stock-take') ? 'Stock take' :
-             location.pathname.includes('jobs') ? 'Team jobs' : ''}
+            {pageTitle}
           </div>
           <a href="/" target="_blank" style={{ fontSize:12, color:'var(--muted)' }}>
             View public site {'\u2197'}

@@ -1,5 +1,7 @@
 import { useState, useCallback, useEffect } from 'react'
 import { supabase } from '../lib/supabase'
+import { cacheInvalidate } from '../lib/cache'
+import { uploadArtworkPhoto, photoVariants } from '../lib/stock'
 
 // Parse filename into artwork metadata
 // Expected: "ArtistName, Title, Medium, Dimensions, Year.jpg"
@@ -97,6 +99,9 @@ export default function BatchUpload() {
     setStep('uploading')
     setProgress({ done: 0, total: files.length, failed: 0 })
     let done = 0, failed = 0
+    // Kept locally so an artist created for one work is reused by the rest of
+    // the batch (state updates aren't visible until the next render)
+    const artistIds = { ...artistMap }
 
     for (let i = 0; i < files.length; i++) {
       const f = files[i]
@@ -104,28 +109,26 @@ export default function BatchUpload() {
         const meta = f.meta
 
         // 1. Find or create artist
-        let artistId = artistMap[meta.artist_name.toLowerCase()]
+        const artistKey = meta.artist_name.trim().toLowerCase()
+        let artistId = artistIds[artistKey]
         if (!artistId) {
           const { data: newArtist, error: artistErr } = await supabase
-            .from('artists').insert({ name: meta.artist_name }).select().single()
+            .from('artists').insert({ name: meta.artist_name.trim() }).select().single()
           if (artistErr) throw new Error('Could not create artist: ' + artistErr.message)
           artistId = newArtist.id
-          setArtistMap(prev => ({ ...prev, [meta.artist_name.toLowerCase()]: artistId }))
+          artistIds[artistKey] = artistId
+          setArtistMap(prev => ({ ...prev, [artistKey]: artistId }))
+          cacheInvalidate('artists')
         }
 
-        // 2. Upload image to Supabase Storage
-        const ext = f.file.name.split('.').pop()
-        const ts = Date.now()
-        const safeName = (meta.artist_name + '_' + meta.title).replace(/[^a-zA-Z0-9]/g, '_').slice(0, 60)
-        const path = `works/${ts}_${safeName}.${ext}`
+        // 2. Upload the image at display, thumbnail and full size
+        const imageUrl = await uploadArtworkPhoto(f.file, 'works')
 
-        const { error: uploadErr } = await supabase.storage
-          .from('artwork-images').upload(path, f.file, { contentType: f.file.type, upsert: false })
-        if (uploadErr) throw new Error('Upload failed: ' + uploadErr.message)
+        // 3. Give the work its HG code
+        const { data: hgCode, error: codeErr } = await supabase.rpc('next_hg_code')
+        if (codeErr) throw new Error('Could not get an HG code: ' + codeErr.message)
 
-        const { data: { publicUrl } } = supabase.storage.from('artwork-images').getPublicUrl(path)
-
-        // 3. Create artwork record
+        // 4. Create artwork record
         const { data: artwork, error: artErr } = await supabase.from('artworks').insert({
           title: meta.title,
           artist_id: artistId,
@@ -133,7 +136,8 @@ export default function BatchUpload() {
           dimensions: meta.dimensions,
           dimension_unit: meta.dimension_unit,
           year: meta.year,
-          image_url: publicUrl,
+          ...photoVariants(imageUrl),
+          hg_code: hgCode,
           availability: 'Available',
           ownership: 'gallery',
           location: location,
@@ -149,6 +153,7 @@ export default function BatchUpload() {
       }
       setProgress({ done: done + failed, total: files.length, failed })
     }
+    cacheInvalidate('artworks')
     setStep('done')
   }
 
