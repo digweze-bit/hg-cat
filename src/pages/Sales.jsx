@@ -10,8 +10,10 @@ import { useAuth } from '../components/AuthProvider'
 import html2canvas from 'html2canvas'
 import jsPDF from 'jspdf'
 
-const TABS = ['Invoices', 'Pending Collection', 'Clients', 'Payments']
+const TABS = ['Invoices', 'Open Invoices', 'Pending Collection', 'Clients', 'Payments']
 const STATUS_COLORS = { draft:'var(--muted)', sent:'var(--blue)', partial:'var(--amber)', paid:'var(--green)', cancelled:'var(--red)' }
+// Money is still owed on it: nothing paid yet, or only part of it
+const isOpenInvoice = i => i.status !== 'cancelled' && Number(i.balance_due) > 0
 const METHODS = ['transfer','cash','card','cheque','crypto','other']
 
 export default function Sales() {
@@ -154,6 +156,14 @@ export default function Sales() {
       {tab === 'Invoices' && (
         <InvoiceList
           invoices={invoices}
+          onOpen={inv => { setActiveInvoice(inv); setModal('invoice-detail') }}
+          onRefresh={load}
+        />
+      )}
+      {tab === 'Open Invoices' && (
+        <InvoiceList
+          openOnly
+          invoices={invoices.filter(isOpenInvoice)}
           onOpen={inv => { setActiveInvoice(inv); setModal('invoice-detail') }}
           onRefresh={load}
         />
@@ -345,7 +355,7 @@ function matchedItems(inv, search, cap = 4) {
   ).slice(0, cap)
 }
 
-function InvoiceList({ invoices, onOpen, onRefresh }) {
+function InvoiceList({ invoices, onOpen, onRefresh, openOnly = false }) {
   const [search, setSearch]           = useState('')
   const [statusFilter, setStatusFilter] = useState('')
   const [sortKey, setSortKey]         = useState('date_desc')
@@ -395,19 +405,31 @@ function InvoiceList({ invoices, onOpen, onRefresh }) {
     count:   filtered.length,
   }), [filtered])
 
+  // What is owed, kept per currency so naira and dollars are never added together
+  const owed = useMemo(() => Object.entries(filtered.reduce((m, i) => {
+    const cur = i.currency || 'NGN'
+    m[cur] = (m[cur] || 0) + Number(i.balance_due || 0)
+    return m
+  }, {})), [filtered])
+
   return (
     <div>
       <div style={{ display:'flex', gap:8, marginBottom:14, flexWrap:'wrap', alignItems:'center' }}>
         <input className="form-input" style={{ width:300 }} placeholder="Search invoice no, client, artist, artwork..." value={search} onChange={e=>setSearch(e.target.value)} />
         <select className="form-select" style={{ width:140 }} value={statusFilter} onChange={e=>setStatusFilter(e.target.value)}>
           <option value="">All status</option>
-          <option value="open">All open</option>
-          {['draft','sent','partial','paid','cancelled'].map(s => <option key={s} value={s}>{s}</option>)}
+          {!openOnly && <option value="open">All open</option>}
+          {(openOnly ? ['draft','sent','partial'] : ['draft','sent','partial','paid','cancelled']).map(s => <option key={s} value={s}>{s}</option>)}
         </select>
         <select className="form-select" style={{ width:140 }} value={sortKey} onChange={e=>setSortKey(e.target.value)}>
           {SORTS.map(s => <option key={s.key} value={s.key}>{s.key === sortKey ? '\u2713 ' : ''}{s.label}</option>)}
         </select>
         <span style={{ fontSize:12, color:'var(--muted)', marginLeft:4 }}>{filtered.length} invoices{filtered.some(i => i.is_gift_card) && '. Gift card invoices are left out of the total and paid sums until the card is redeemed'}</span>
+        {openOnly && owed.length > 0 && (
+          <span style={{ marginLeft:'auto', fontSize:13, fontWeight:500 }}>
+            Outstanding: {owed.map(([cur, amt]) => formatAmount(amt, cur)).join(' \u00B7 ')}
+          </span>
+        )}
       </div>
       <div className="card">
         <div className="table-wrap">
@@ -435,6 +457,9 @@ function InvoiceList({ invoices, onOpen, onRefresh }) {
               </tr>
             </thead>
             <tbody>
+              {openOnly && filtered.length === 0 && (
+                <tr><td colSpan={8} style={{ textAlign:'center', color:'var(--muted)', padding:24 }}>No open invoices{search || statusFilter ? ' match' : ''}</td></tr>
+              )}
               {filtered.map(inv => (
                 <tr key={inv.id} style={{ cursor:'pointer' }} onClick={() => requestAnimationFrame(() => onOpen(inv))}>
                   <td style={{ fontSize:12, color:'var(--muted)', whiteSpace:'nowrap' }}>{inv.issue_date}</td>
