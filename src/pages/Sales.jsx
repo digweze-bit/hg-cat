@@ -12,8 +12,8 @@ import jsPDF from 'jspdf'
 
 const TABS = ['Invoices', 'Open Invoices', 'Pending Collection', 'Clients', 'Payments']
 const STATUS_COLORS = { draft:'var(--muted)', sent:'var(--blue)', partial:'var(--amber)', paid:'var(--green)', cancelled:'var(--red)' }
-// Money is still owed on it: nothing paid yet, or only part of it
-const isOpenInvoice = i => i.status !== 'cancelled' && Number(i.balance_due) > 0
+// Issued and still owed on: nothing paid yet, or only part of it
+const isOpenInvoice = i => !['draft', 'cancelled'].includes(i.status) && Number(i.balance_due) > 0
 const METHODS = ['transfer','cash','card','cheque','crypto','other']
 
 export default function Sales() {
@@ -419,7 +419,7 @@ function InvoiceList({ invoices, onOpen, onRefresh, openOnly = false }) {
         <select className="form-select" style={{ width:140 }} value={statusFilter} onChange={e=>setStatusFilter(e.target.value)}>
           <option value="">All status</option>
           {!openOnly && <option value="open">All open</option>}
-          {(openOnly ? ['draft','sent','partial'] : ['draft','sent','partial','paid','cancelled']).map(s => <option key={s} value={s}>{s}</option>)}
+          {(openOnly ? ['sent','partial'] : ['draft','sent','partial','paid','cancelled']).map(s => <option key={s} value={s}>{s}</option>)}
         </select>
         <select className="form-select" style={{ width:140 }} value={sortKey} onChange={e=>setSortKey(e.target.value)}>
           {SORTS.map(s => <option key={s.key} value={s.key}>{s.key === sortKey ? '\u2713 ' : ''}{s.label}</option>)}
