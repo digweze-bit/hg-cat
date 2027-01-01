@@ -2195,8 +2195,15 @@ function InvoiceDetail({ invoice: inv, credits = [], clients, rates, userId, onC
             {/* Payment history */}
             <div style={{ marginTop:16 }}>
               <div style={{ fontSize:11, textTransform:'uppercase', letterSpacing:'.08em', color:'var(--muted)', marginBottom:10 }}>Payment history</div>
+              {/* Paid before the move from Tessera, which brought no payment records */}
+              {Number(inv.earlier_paid) > 0 && (
+                <div style={{ padding:'8px 0', borderBottom:'1px solid var(--line-soft)', fontSize:13 }}>
+                  <span style={{ fontWeight:500 }}>{formatAmount(inv.earlier_paid, inv.currency)}</span>
+                  <span style={{ color:'var(--muted)', marginLeft:8 }}>paid earlier, from Tessera. Already counted, so don't enter it again.</span>
+                </div>
+              )}
               {payments.length === 0
-                ? <div style={{ fontSize:13, color:'var(--muted)' }}>No payments recorded</div>
+                ? !(Number(inv.earlier_paid) > 0) && <div style={{ fontSize:13, color:'var(--muted)' }}>No payments recorded</div>
                 : payments.map(p => (
                   editingPayment === p.id ? (
                     <div key={p.id} style={{ padding:'10px 0', borderBottom:'1px solid var(--line-soft)', background:'var(--surface-1,#f8f7f5)' }}>
@@ -2518,11 +2525,11 @@ ${itemsWithImages.map(it=>`<tr>
 </tr>`).join('')}
 ${Number(inv.vat_amount)>0?`<tr><td></td><td style="text-align:right;color:#6b6760;font-size:11px">VAT (${inv.vat_rate}%)</td><td class="td-amt">${formatAmount(inv.vat_amount,inv.currency)}</td></tr>`:''}
 <tr class="total-row"><td></td><td style="text-align:right">Total</td><td class="td-amt">${formatAmount(inv.total,inv.currency)}</td></tr>
-${payments.length>0?`<tr><td></td><td style="text-align:right;color:#2d6a4f;font-size:11px">Amount paid</td><td class="td-amt" style="color:#2d6a4f">${formatAmount(inv.amount_paid,inv.currency)}</td></tr>`:''}
+${payments.length>0||Number(inv.earlier_paid)>0?`<tr><td></td><td style="text-align:right;color:#2d6a4f;font-size:11px">Amount paid</td><td class="td-amt" style="color:#2d6a4f">${formatAmount(inv.amount_paid,inv.currency)}</td></tr>`:''}
 ${bal>0?`<tr><td></td><td style="text-align:right;font-weight:600">Balance due</td><td class="td-amt" style="font-weight:600;color:#92600a">${formatAmount(bal,inv.currency)}</td></tr>`:''}
 </tbody></table>
 ${inv.notes?`<div style="margin-top:18px;font-size:11px;color:#6b6760;padding:10px 12px;background:#f8f7f5;border-radius:3px;">${e(inv.notes)}</div>`:''}
-${payments.length>0?`<div style="margin-top:24px"><div style="font-size:8px;text-transform:uppercase;letter-spacing:.07em;color:#aaa;margin-bottom:8px">Payment history</div>${payments.map(p=>`<div style="display:flex;justify-content:space-between;padding:5px 0;border-bottom:1px solid #ece8e1;font-size:11px"><span style="color:#6b6760">${p.paid_at?e(p.paid_at)+' &middot; ':''}${e(paymentMethodLabel(p))}${p.reference?' &middot; '+e(p.reference):''}</span><span>${formatAmount(p.amount,p.currency)}</span></div>`).join('')}</div>`:''}
+${payments.length>0||Number(inv.earlier_paid)>0?`<div style="margin-top:24px"><div style="font-size:8px;text-transform:uppercase;letter-spacing:.07em;color:#aaa;margin-bottom:8px">Payment history</div>${Number(inv.earlier_paid)>0?`<div style="display:flex;justify-content:space-between;padding:5px 0;border-bottom:1px solid #ece8e1;font-size:11px"><span style="color:#6b6760">Earlier payments</span><span>${formatAmount(inv.earlier_paid,inv.currency)}</span></div>`:''}${payments.map(p=>`<div style="display:flex;justify-content:space-between;padding:5px 0;border-bottom:1px solid #ece8e1;font-size:11px"><span style="color:#6b6760">${p.paid_at?e(p.paid_at)+' &middot; ':''}${e(paymentMethodLabel(p))}${p.reference?' &middot; '+e(p.reference):''}</span><span>${formatAmount(p.amount,p.currency)}</span></div>`).join('')}</div>`:''}
 ${(() => {
   const bank = bankAccount || null
   if (!bank) return ''
