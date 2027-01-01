@@ -1,6 +1,7 @@
 import { useState, useEffect, useMemo } from 'react'
 import { supabase, fetchAll } from '../lib/supabase'
 import { formatAmount } from '../lib/currencies'
+import { fetchClientCredits, creditTotals, overpaidBy } from '../lib/clientCredits'
 
 const GROUPS = [
   {
@@ -30,11 +31,12 @@ const GROUPS = [
   {
     id: 'client',
     label: 'Client Reports',
-    desc: 'Purchases by client and statements of outstanding balances',
+    desc: 'Purchases by client, statements of outstanding balances and client credit',
     entity: 'client',
     reports: [
       { id: 'sales',       label: 'Sales by client',      period: true  },
       { id: 'outstanding', label: 'Outstanding payments', period: false },
+      { id: 'credit',      label: 'Client credit',        period: false },
     ],
   },
   {
@@ -136,6 +138,7 @@ export default function Reports() {
   const [sorts, setSorts]       = useState(() => Object.fromEntries(Object.entries(SORTS).map(([k, v]) => [k, v[0].id])))
   const [safekeeping, setSafekeeping] = useState([])
   const [payments, setPayments] = useState([])
+  const [credits, setCredits]   = useState([])
   const [skStatus, setSkStatus] = useState('in_storage')
   const [consignScope, setConsignScope] = useState('available') // available | all
   const [loading, setLoading]   = useState(true)
@@ -147,7 +150,7 @@ export default function Reports() {
 
   useEffect(() => {
     async function load() {
-      const [a, w, inv, cons, loan, sk, pay] = await Promise.all([
+      const [a, w, inv, cons, loan, sk, pay, cr] = await Promise.all([
         fetchAll('artists', { order: 'name' }),
         fetchAll('artworks', { order: 'created_at' }),
         supabase.from('invoices')
@@ -160,6 +163,7 @@ export default function Reports() {
         supabase.from('safekeeping_items').select('*, clients(name, email, phone, phone_mobile)').order('received_at', { ascending: false }).then(r => r.data || []),
         // Statements go to clients, so never serve payments from cache
         fetchAll('payments', { order: 'paid_at', cache: false }),
+        fetchClientCredits(),
       ])
       // Overdue is derived, matching the Safekeeping page
       const today = new Date().toISOString().split('T')[0]
@@ -169,6 +173,7 @@ export default function Reports() {
       }))
       setArtists(a); setArtworks(w); setInvoices(inv); setConsignors(cons); setLoanees(loan); setSafekeeping(skRows)
       setPayments(pay)
+      setCredits(cr)
       setLoading(false)
     }
     load()
@@ -243,12 +248,13 @@ export default function Reports() {
     const map = {}
     invoices.forEach(inv => {
       if (!inv.client_id || !ISSUED.includes(inv.status)) return
-      if (!map[inv.client_id]) map[inv.client_id] = { id: inv.client_id, name: inv.clients?.name || DASH, issued: 0, open: 0 }
+      if (!map[inv.client_id]) map[inv.client_id] = { id: inv.client_id, name: inv.clients?.name || DASH, issued: 0, open: 0, credits: 0 }
       map[inv.client_id].issued++
       if (isOpenInvoice(inv)) map[inv.client_id].open++
     })
+    credits.forEach(c => { if (map[c.client_id]) map[c.client_id].credits++ })
     return Object.values(map).sort((a, b) => a.name.localeCompare(b.name))
-  }, [invoices])
+  }, [invoices, credits])
 
   const inPeriod    = d => d && d >= dateFrom && d <= dateTo
   const entityLabel = !entityId ? null
@@ -263,9 +269,9 @@ export default function Reports() {
       artworks, items, invoices, artistMap,
       matchesEntity, itemMatchesEntity, inPeriod, dateFrom, dateTo,
       loanees, loaneeId, clientId, sortId: sub.sort && sorts[sub.sort],
-      safekeeping, skStatus, payments, entityId, consignScope,
+      safekeeping, skStatus, payments, credits, entityId, consignScope,
     })
-  }, [loading, groupId, subId, entityId, artworks, items, invoices, artistMap, dateFrom, dateTo, loanees, loaneeId, clientId, sorts, safekeeping, skStatus, payments, consignScope])
+  }, [loading, groupId, subId, entityId, artworks, items, invoices, artistMap, dateFrom, dateTo, loanees, loaneeId, clientId, sorts, safekeeping, skStatus, payments, credits, consignScope])
 
   if (loading) return <div style={{ color:'var(--muted)' }}>Loading reports{'…'}</div>
 
@@ -332,9 +338,9 @@ export default function Reports() {
             <select className="form-select" style={{ width:260 }} value={entityId} onChange={e => setEntityId(e.target.value)}>
               <option value="">All clients</option>
               {invoiceClients
-                .filter(c => sub.id !== 'outstanding' || c.open > 0 || c.id === entityId)
+                .filter(c => c.id === entityId || (sub.id === 'outstanding' ? c.open > 0 : sub.id === 'credit' ? c.credits > 0 : true))
                 .map(c => <option key={c.id} value={c.id}>
-                  {c.name} ({sub.id === 'outstanding' ? `${c.open} open` : c.issued})
+                  {c.name} ({sub.id === 'outstanding' ? `${c.open} open` : sub.id === 'credit' ? c.credits : c.issued})
                 </option>)}
             </select>
           </>
@@ -422,6 +428,7 @@ function buildReport(ctx) {
   if (groupId === 'client') {
     if (subId === 'sales')       return clientSalesReport(ctx)
     if (subId === 'outstanding') return outstandingReport(ctx)
+    if (subId === 'credit')      return creditReport(ctx)
   }
   if (groupId === 'sales') {
     if (subId === 'sales')      return soldReport(ctx)
@@ -640,8 +647,17 @@ function soldReport(ctx) {
   }
 }
 
+// Receivables less the credit clients hold, per currency. Kept as its own figure
+// because one client's credit doesn't reduce what another client owes.
+function netOfCredit(owed, credits) {
+  const held = Object.fromEntries(creditTotals(credits))
+  return [...new Set([...Object.keys(owed), ...Object.keys(held)])].sort().map(c => ({
+    currency: c, owed: owed[c] || 0, held: held[c] || 0, net: (owed[c] || 0) - (held[c] || 0),
+  }))
+}
+
 function receivableReport(ctx) {
-  const { invoices } = ctx
+  const { invoices, credits } = ctx
   const open = invoices.filter(inv => ['sent', 'partial'].includes(inv.status) && Number(inv.balance_due) > 0)
   const today = new Date().toISOString().split('T')[0]
 
@@ -653,6 +669,20 @@ function receivableReport(ctx) {
     byCurrency[cur].invoices.push(inv)
   })
   const groups = Object.values(byCurrency).sort((a, b) => b.total - a.total)
+  const net = netOfCredit(Object.fromEntries(groups.map(g => [g.currency, g.total])), credits).filter(n => n.held > 0)
+
+  // What each credit holder owes in the same currency, so staff can see whose
+  // balance the credit could clear
+  const holders = byClientAndCurrency(
+    credits.filter(c => c.balance > 0),
+    c => ({ key: c.client_id, name: clientName(c.clients) }),
+    c => c.currency,
+  ).map(b => {
+    const held = b.rows.reduce((s, c) => s + c.balance, 0)
+    const owes = open.filter(i => i.client_id === b.client.key && (i.currency || 'NGN') === b.currency)
+      .reduce((s, i) => s + Number(i.balance_due), 0)
+    return { ...b, held, owes, net: owes - held }
+  })
 
   return {
     title: 'Accounts receivable',
@@ -660,9 +690,14 @@ function receivableReport(ctx) {
       { n: open.length, l: 'Open invoices', color: 'var(--amber)' },
       { n: open.filter(i => i.status === 'partial').length, l: 'Partially paid' },
       ...groups.map(g => ({ n: formatAmount(g.total, g.currency), l: `${g.currency} outstanding (${g.invoices.length})`, color: 'var(--amber)' })),
+      ...net.flatMap(n => [
+        { n: formatAmount(n.held, n.currency), l: `${n.currency} client credit held`, color: 'var(--blue)' },
+        { n: netText(n.net, n.currency), l: `${n.currency} net of credit` },
+      ]),
     ],
-    note: 'Balances are shown in the original invoice currency.',
-    sections: groups.map(g => ({
+    note: 'Balances are shown in the original invoice currency.'
+      + (holders.length ? ' Client credit is money already received for future purchases. It is owed to those clients until it is used, so the net figure is receivables less credit held.' : ''),
+    sections: [...groups.map(g => ({
       heading: `${g.currency} — ${formatAmount(g.total, g.currency)} outstanding`,
       columns: ['Invoice', 'Client', 'Invoice total', 'Paid', 'Balance due', 'Status', 'Due date'],
       rows: g.invoices.map(inv => {
@@ -678,7 +713,17 @@ function receivableReport(ctx) {
         ]
       }),
       footer: ['', '', '', 'Subtotal', { text: formatAmount(g.total, g.currency), color: 'var(--amber)', bold: true }, '', ''],
-    })),
+    })), {
+      heading: 'Client credit held',
+      columns: ['Client', 'Currency', 'Credit held', 'Client owes', 'Net position'],
+      rows: holders.map(h => [
+        { text: h.client.name, bold: true },
+        { text: h.currency },
+        { text: formatAmount(h.held, h.currency), color: 'var(--blue)', bold: true },
+        { text: h.owes > 0 ? formatAmount(h.owes, h.currency) : DASH, color: h.owes > 0 ? 'var(--amber)' : undefined },
+        { text: netText(h.net, h.currency) },
+      ]),
+    }],
     empty: 'No outstanding balances',
   }
 }
@@ -691,6 +736,12 @@ const PAY_STATUS = { sent: 'Unpaid', partial: 'Part paid', paid: 'Paid' }
 
 function isOpenInvoice(inv) {
   return ['sent', 'partial'].includes(inv.status) && Number(inv.balance_due) > 0
+}
+
+// A net balance in words, as a bare minus sign is easy to misread
+function netText(net, currency) {
+  if (Math.abs(net) < 0.01) return 'Nil'
+  return formatAmount(Math.abs(net), currency) + (net < 0 ? ' in credit' : ' owed')
 }
 
 // Client-facing dates, e.g. 4 Mar 2026
@@ -786,6 +837,7 @@ function invoiceClient(ctx, clientId) {
 
 function outstandingReport(ctx) {
   const { invoices, payments, entityId, artworks, artistMap } = ctx
+  const credits = ctx.credits.filter(c => c.balance > 0 && (!entityId || c.client_id === entityId))
   const today = new Date().toISOString().split('T')[0]
   const artworkArtist = Object.fromEntries(artworks.map(w => [w.id, artistMap[w.artist_id]?.name]))
   const open = invoices
@@ -805,6 +857,7 @@ function outstandingReport(ctx) {
   const totals = currencyTotals(open, cur, inv => inv.balance_due)
   const overdue = open.filter(inv => inv.due_date && inv.due_date < today).length
   const lastPayment = Object.values(paysByInvoice).flat()
+    .filter(p => !p.credit_id)
     .reduce((m, p) => (p.paid_at && p.paid_at > m ? p.paid_at : m), '')
   const clientOf = inv => ({ key: inv.client_id || inv.clients?.name, name: clientName(inv.clients) })
 
@@ -853,7 +906,7 @@ function outstandingReport(ctx) {
         ? pays.map(p => [
             '',
             { text: fmtDate(p.paid_at), muted: true },
-            { text: ['↳ Payment received', p.method && p.method !== 'other' ? `by ${p.method}` : null, p.reference ? `ref ${p.reference}` : null].filter(Boolean).join('  ·  '), muted: true },
+            { text: p.credit_id ? (Number(p.amount) < 0 ? '↳ Moved to client credit' : ['↳ Client credit applied', p.reference].filter(Boolean).join('  ·  ')) : ['↳ Payment received', p.method && p.method !== 'other' ? `by ${p.method}` : null, p.reference ? `ref ${p.reference}` : null].filter(Boolean).join('  ·  '), muted: true },
             '',
             { text: formatAmount(p.amount, p.currency || inv.currency), color: 'var(--green)', muted: true },
             '',
@@ -867,13 +920,22 @@ function outstandingReport(ctx) {
     const n = b.rows.length
     const summary = `${formatAmount(total, b.currency)} outstanding on ${n} invoice${n !== 1 ? 's' : ''}`
     const contact = entityId ? '' : [b.rows[0].clients?.email, b.rows[0].clients?.phone_mobile || b.rows[0].clients?.phone].filter(Boolean).join(' · ')
+    const held = credits.filter(c => c.client_id === b.rows[0].client_id && c.currency === b.currency).reduce((s, c) => s + c.balance, 0)
     return {
       heading: entityId
         ? `${b.currency} — ${summary}`
         : `${b.client.name} — ${b.currency} — ${summary}${contact ? `  (${contact})` : ''}`,
       columns: ['Invoice', 'Date', 'Details', 'Invoice total', 'Paid', 'Balance due'],
-      rows: b.rows.flatMap(invoiceRows),
-      footer: ['', '', '', '', 'Total due', { text: formatAmount(total, b.currency), color: 'var(--amber)', bold: true }],
+      rows: [
+        ...b.rows.flatMap(invoiceRows),
+        ...(held > 0 ? [
+          ['', '', '', '', { text: 'Balance due' }, { text: formatAmount(total, b.currency) }],
+          ['', '', '', '', { text: 'Less credit on account' }, { text: '−' + formatAmount(held, b.currency), color: 'var(--green)' }],
+        ] : []),
+      ],
+      footer: ['', '', '', '', 'Total due', held > 0
+        ? { text: total > held ? formatAmount(total - held, b.currency) : netText(total - held, b.currency), color: total > held ? 'var(--amber)' : 'var(--green)', bold: true }
+        : { text: formatAmount(total, b.currency), color: 'var(--amber)', bold: true }],
     }
   })
 
@@ -883,12 +945,81 @@ function outstandingReport(ctx) {
     note: 'Balances are shown in the currency of each invoice and are not converted. Each open invoice is followed by the payments received against it.',
     stats: [
       ...totals.map(([c, t]) => ({ n: formatAmount(t, c), l: `${c} outstanding`, color: 'var(--amber)' })),
+      ...creditTotals(credits).map(([c, t]) => ({ n: formatAmount(t, c), l: `${c} ${entityId ? 'credit on account' : 'client credit held'}`, color: 'var(--blue)' })),
       { n: open.length, l: 'Open invoices' },
       { n: overdue, l: 'Overdue', color: overdue ? 'var(--red)' : undefined },
       ...(entityId ? [{ n: lastPayment ? fmtDate(lastPayment) : 'None', l: 'Last payment received' }] : [{ n: new Set(open.map(inv => inv.client_id)).size, l: 'Clients' }]),
     ],
     sections,
     empty: entityId ? 'This client has no outstanding balances' : 'No outstanding balances',
+  }
+}
+
+// Credit held for clients: what each one has, where it came from and what it was
+// used on. Across all clients only unused credit is listed; picking one client
+// gives their full history, as a statement.
+function creditReport(ctx) {
+  const { invoices, entityId } = ctx
+  const today = new Date().toISOString().split('T')[0]
+  const credits = ctx.credits.filter(c => entityId ? c.client_id === entityId : c.balance > 0)
+  const totals = creditTotals(credits)
+
+  const sections = byClientAndCurrency(
+    credits,
+    c => ({ key: c.client_id, name: clientName(c.clients) }),
+    c => c.currency,
+  ).map(b => {
+    const left = b.rows.reduce((s, c) => s + c.balance, 0)
+    const contact = entityId ? '' : [b.rows[0].clients?.email, b.rows[0].clients?.phone_mobile || b.rows[0].clients?.phone].filter(Boolean).join(' · ')
+    return {
+      heading: `${entityId ? '' : b.client.name + ' — '}${b.currency} — ${formatAmount(left, b.currency)} available${contact ? `  (${contact})` : ''}`,
+      columns: ['Date', 'Details', 'Credit', 'Used', 'Available'],
+      rows: b.rows.flatMap(c => [
+        [
+          { text: fmtDate(c.received_on) },
+          { text: `Overpayment on ${c.source?.invoice_number || DASH}`, bold: true },
+          { text: formatAmount(c.amount, c.currency) },
+          { text: c.used > 0 ? formatAmount(c.used, c.currency) : DASH },
+          { text: c.balance > 0 ? formatAmount(c.balance, c.currency) : 'Fully used', color: c.balance > 0 ? 'var(--green)' : undefined, bold: c.balance > 0, muted: c.balance <= 0 },
+        ],
+        ...c.uses.map(p => [
+          { text: fmtDate(p.paid_at), muted: true },
+          { text: `↳ Used on ${p.invoices?.invoice_number || DASH}`, muted: true },
+          '',
+          { text: formatAmount(p.amount, p.currency), muted: true },
+          '',
+        ]),
+      ]),
+      footer: ['', '', '', 'Total available', { text: formatAmount(left, b.currency), color: 'var(--green)', bold: true }],
+    }
+  })
+
+  // Overpayments nobody has dealt with yet. Internal, so never on a client's statement.
+  const overpaid = entityId ? [] : invoices.filter(inv => overpaidBy(inv) > 0)
+  if (overpaid.length) sections.push({
+    heading: 'To review — invoices paid over their total, not held as credit',
+    columns: ['Invoice', 'Client', 'Invoice total', 'Paid', 'Overpaid by'],
+    rows: overpaid.map(inv => [
+      { text: inv.invoice_number, bold: true },
+      { text: clientName(inv.clients) },
+      { text: formatAmount(inv.total, inv.currency) },
+      { text: formatAmount(inv.amount_paid, inv.currency) },
+      { text: formatAmount(overpaidBy(inv), inv.currency), color: 'var(--amber)', bold: true },
+    ]),
+  })
+
+  return {
+    title: entityId ? 'Statement of credit' : 'Client credit',
+    subtitle: [entityId ? clientBlock(invoiceClient(ctx, entityId)) : 'All clients', `As at ${fmtDate(today)}`].join('  ·  '),
+    note: 'Credit is money received over an invoice total and held for future purchases, in the currency it was received.'
+      + (overpaid.length ? ' Invoices to review are not counted in the totals. Open one in Sales to hold the extra as credit, or correct the payment if it was entered wrongly.' : ''),
+    stats: [
+      ...(totals.length ? totals.map(([c, t]) => ({ n: formatAmount(t, c), l: `${c} credit available`, color: 'var(--green)' })) : [{ n: 'None', l: 'Credit available' }]),
+      ...(entityId ? [] : [{ n: new Set(credits.map(c => c.client_id)).size, l: 'Clients in credit' }]),
+      ...(overpaid.length ? [{ n: overpaid.length, l: 'Overpaid invoices to review', color: 'var(--amber)' }] : []),
+    ],
+    sections,
+    empty: entityId ? 'This client has no credit' : 'No client credit held',
   }
 }
 
@@ -1295,6 +1426,7 @@ function printReport(report) {
     const col = c.color === 'var(--green)' ? '#2d6a4f'
       : c.color === 'var(--red)' ? '#8b1a1a'
       : c.color === 'var(--amber)' ? '#92600a'
+      : c.color === 'var(--blue)' ? '#1a3a5c'
       : c.muted ? '#888' : ''
     const css = [col && `color:${col}`, c.bold && 'font-weight:600'].filter(Boolean).join(';')
     return css ? `<span style="${css}">${t}</span>` : t

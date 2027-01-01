@@ -18,7 +18,7 @@ export const CURRENCY_MAP = Object.fromEntries(CURRENCIES.map(c => [c.code, c]))
 export function formatAmount(amount, currencyCode = 'NGN') {
   const c = CURRENCY_MAP[currencyCode] || { symbol: currencyCode + ' ' }
   const n = Number(amount) || 0
-  return c.symbol + n.toLocaleString('en-NG', {
+  return (n < 0 ? '\u2212' : '') + c.symbol + Math.abs(n).toLocaleString('en-NG', {
     minimumFractionDigits: 2,
     maximumFractionDigits: 2,
   })

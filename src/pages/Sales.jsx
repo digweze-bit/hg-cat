@@ -6,6 +6,7 @@ import { useLocation } from 'react-router-dom'
 import { supabase, fetchAll } from '../lib/supabase'
 import { cacheInvalidate } from '../lib/cache'
 import { CURRENCIES, formatAmount, fetchLiveRates, toNGN, getRateLabel } from '../lib/currencies'
+import { fetchClientCredits, creditTotals, overpaidBy, paymentMethodLabel } from '../lib/clientCredits'
 import { useAuth } from '../components/AuthProvider'
 import html2canvas from 'html2canvas'
 import jsPDF from 'jspdf'
@@ -25,6 +26,7 @@ export default function Sales() {
   const [books, setBooks] = useState([])
   const [artists, setArtists] = useState([])
   const [rates, setRates] = useState({})
+  const [credits, setCredits] = useState([])
   const [loading, setLoading] = useState(true)
   const [modal, setModal] = useState(null)
   const [detailKey, setDetailKey] = useState(0)
@@ -36,7 +38,7 @@ export default function Sales() {
 
   async function load() {
     // Load core data and exchange rates in parallel \u2014 rates won't block the page
-    const [[c, inv, bks], r] = await Promise.all([
+    const [[c, inv, bks], r, cr] = await Promise.all([
       Promise.all([
         fetchAll('clients', { select:'id,name,email,phone,phone_mobile,phone_work,phone_2,company,street,address,suburb,city,state,postcode,country,street_2,city_2,state_2,country_2,prefix', order: 'name' }),
         (async () => {
@@ -53,7 +55,9 @@ export default function Sales() {
         supabase.from('books').select('id,title,author,price,stock_count,cover_url').eq('visible',true).order('title').then(r => r.data || []),
       ]),
       fetchLiveRates(),
+      fetchClientCredits(),
     ])
+    setCredits(cr)
     setClients(c); setInvoices(inv); setBooks(bks); setRates(r)
     // Artworks loaded lazily when invoice modal opens
     supabase.from('bank_accounts').select('*').order('is_default',{ascending:false}).order('account_name').then(({data,error})=>{ console.log('Bank accounts loaded:', data?.length, error); setBankAccounts(data||[]) })
@@ -163,6 +167,7 @@ export default function Sales() {
       {tab === 'Open Invoices' && (
         <InvoiceList
           openOnly
+          credits={credits}
           invoices={invoices.filter(isOpenInvoice)}
           onOpen={inv => { setActiveInvoice(inv); setModal('invoice-detail') }}
           onRefresh={load}
@@ -173,6 +178,7 @@ export default function Sales() {
       )}
       {tab === 'Clients' && (
         <ClientList
+          credits={credits}
           clients={clients}
           invoices={invoices}
           onOpenInvoice={inv => { setActiveInvoice(inv); setModal('invoice-detail') }}
@@ -224,6 +230,7 @@ export default function Sales() {
       {modal === 'invoice-detail' && activeInvoice && (
         <InvoiceDetail
           key={detailKey}
+          credits={credits}
           invoice={invoices.find(i => i.id === activeInvoice.id) || activeInvoice}
           clients={clients}
           rates={rates}
@@ -355,7 +362,7 @@ function matchedItems(inv, search, cap = 4) {
   ).slice(0, cap)
 }
 
-function InvoiceList({ invoices, onOpen, onRefresh, openOnly = false }) {
+function InvoiceList({ invoices, onOpen, onRefresh, openOnly = false, credits = [] }) {
   const [search, setSearch]           = useState('')
   const [statusFilter, setStatusFilter] = useState('')
   const [sortKey, setSortKey]         = useState('date_desc')
@@ -428,6 +435,12 @@ function InvoiceList({ invoices, onOpen, onRefresh, openOnly = false }) {
         {openOnly && owed.length > 0 && (
           <span style={{ marginLeft:'auto', fontSize:13, fontWeight:500 }}>
             Outstanding: {owed.map(([cur, amt]) => formatAmount(amt, cur)).join(' \u00B7 ')}
+            {/* Credit belongs to clients, not invoices, so it can't follow a search */}
+            {!search && !statusFilter && creditTotals(credits).length > 0 && (
+              <span style={{ marginLeft:12, color:'var(--blue)' }}>
+                Client credit held: {creditTotals(credits).map(([cur, amt]) => formatAmount(amt, cur)).join(' \u00B7 ')}
+              </span>
+            )}
           </span>
         )}
       </div>
@@ -494,7 +507,7 @@ function InvoiceList({ invoices, onOpen, onRefresh, openOnly = false }) {
 }
 
 // \u2500\u2500 CLIENT LIST \u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500
-async function generateClientReport(client, invoices, logoB64, opts = {}, invoiceItems = []) {
+async function generateClientReport(client, invoices, logoB64, opts = {}, invoiceItems = [], credits = []) {
   const { dateFrom, dateTo, showAll, attachInvoices } = opts
   function e(s) { return String(s||'').replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;') }
   function fmt(n, cur) { return (cur && cur !== 'NGN' ? cur + ' ' : '\u20A6') + Number(n||0).toLocaleString('en-NG', {maximumFractionDigits:2}) }
@@ -519,6 +532,17 @@ async function generateClientReport(client, invoices, logoB64, opts = {}, invoic
   const logoHtml = logoB64
     ? `<img src='${logoB64}' style='height:28px;object-fit:contain;display:block;'>`
     : `<div style='font-size:16px;font-weight:300;letter-spacing:.04em;'>HOURGLASS GALLERY</div>`
+
+  // Unused credit is shown as it stands today, whatever period is picked
+  const creditBlock = creditTotals(credits.filter(c => c.client_id === client.id)).map(([cur, held]) => {
+    const due = (byCurrency[cur] || []).filter(i => !['draft','cancelled'].includes(i.status))
+      .reduce((s,i) => s + Math.max(0, Number(i.balance_due||0)), 0)
+    const net = due - held
+    return `<div style='margin-bottom:20px;padding:12px 14px;border:1px solid #e8e3db;border-radius:4px;font-size:12px'>
+      <div style='display:flex;justify-content:space-between'><span>Credit on account (${cur})</span><strong style='color:#2d6a4f'>${fmt(held, cur)}</strong></div>
+      ${due > 0 ? `<div style='display:flex;justify-content:space-between;margin-top:6px'><span>${net > 0 ? 'Still due if the credit is used' : 'Credit left if it is used on the balance above'}</span><strong>${fmt(Math.abs(net), cur)}</strong></div>` : ''}
+    </div>`
+  }).join('')
 
   const periodLine = dateFrom || dateTo
     ? `${dateFrom || ''} to ${dateTo || new Date().toISOString().slice(0,10)}`
@@ -640,6 +664,7 @@ body{font-family:-apple-system,Helvetica,sans-serif;color:#1a1714;padding:36px 4
 ${filtered.length === 0
   ? '<div style="padding:32px;text-align:center;color:#999;border:1px dashed #ddd;border-radius:4px">No invoices found for the selected period and filters.</div>'
   : currencyBlocks}
+${creditBlock}
 ${invoiceCopies}
 <div style='margin-top:36px;padding-top:14px;border-top:1px solid #e8e3db;font-size:9px;color:#999;line-height:1.8'>
   <div>Hourglass Gallery</div>
@@ -656,7 +681,7 @@ ${invoiceCopies}
 }
 
 
-function ClientList({ clients, invoices, onRefresh, onRefreshClients, onEditClient, onOpenInvoice }) {
+function ClientList({ clients, invoices, credits = [], onRefresh, onRefreshClients, onEditClient, onOpenInvoice }) {
   const [selected, setSelected] = useState(null)  // client being viewed/edited
   const [showReport, setShowReport] = useState(false)
   const [reportOpts, setReportOpts] = useState({ dateFrom:'', dateTo:'', showAll:true, attachInvoices:false })
@@ -913,7 +938,7 @@ function ClientList({ clients, invoices, onRefresh, onRefreshClients, onEditClie
                 <button className="btn btn-primary btn-sm" onClick={async () => {
                   let logoB64 = null
                   try { const a = await import('../lib/assets'); logoB64 = a.LOGO_SMALL_B64 || a.LOGO_B64 } catch(_) {}
-                  generateClientReport(selected, clientInvoices, logoB64, reportOpts, await supabase.from('invoice_items').select('*').in('invoice_id', clientInvoices.filter(i=>i.client_id===selected.id).map(i=>i.id)).then(r=>r.data||[]))
+                  generateClientReport(selected, clientInvoices, logoB64, reportOpts, await supabase.from('invoice_items').select('*').in('invoice_id', clientInvoices.filter(i=>i.client_id===selected.id).map(i=>i.id)).then(r=>r.data||[]), credits)
                 }}>Generate & Print</button>
                 <button className="btn btn-outline btn-sm" onClick={async () => {
                   const url = `https://wa.me/${(selected.phone_mobile||selected.phone||'').replace(/\D/g,'')}`
@@ -1718,7 +1743,7 @@ export function InvoiceModal({ clients, artworks, artists = [], artistMap, books
 }
 
 // \u2500\u2500 INVOICE DETAIL (view, add payment, print) \u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500
-function InvoiceDetail({ invoice: inv, clients, rates, userId, onClose, onSave, onEdit, bankAccounts = [] }) {
+function InvoiceDetail({ invoice: inv, credits = [], clients, rates, userId, onClose, onSave, onEdit, bankAccounts = [] }) {
   const [payments, setPayments] = useState([])
   const [items, setItems] = useState([])
   const [itemsLoaded, setItemsLoaded] = useState(false)
@@ -1739,6 +1764,12 @@ function InvoiceDetail({ invoice: inv, clients, rates, userId, onClose, onSave, 
   const [saving, setSaving] = useState(false)
   const client = clients.find(c => c.id === inv.client_id)
   const exchangeRate = rates[inv.currency] || 1
+  const overpaid = overpaidBy(inv)
+  // Dollar credit can settle a naira invoice at today's rate, like a dollar
+  // payment can. The database refuses any other mix of currencies.
+  const usableCredits = inv.status === 'cancelled' || !(Number(inv.balance_due) > 0) ? []
+    : credits.filter(c => c.client_id === inv.client_id && c.balance > 0
+        && (c.currency === inv.currency || (inv.currency === 'NGN' && rates[c.currency])))
 
   useEffect(() => {
     async function load() {
@@ -1757,6 +1788,7 @@ function InvoiceDetail({ invoice: inv, clients, rates, userId, onClose, onSave, 
   // Asks before a payment takes the invoice past its total. Reads the invoice
   // fresh, as someone else may have just recorded the same payment. Converts
   // currencies the way update_invoice_on_payment() does in the database.
+  // Returns how much is over (0 if none), or null if the user backed out.
   async function confirmOverpayment(payment, replaced) {
     const { data: now, error } = await supabase.from('invoices').select('total, amount_paid, currency, exchange_rate').eq('id', inv.id).single()
     if (error) throw error
@@ -1766,12 +1798,58 @@ function InvoiceDetail({ invoice: inv, clients, rates, userId, onClose, onSave, 
     const change = counts(payment) - (replaced ? counts(replaced) : 0)
     const owed = Number(now.total) - Number(now.amount_paid || 0)
     const over = change - owed
-    if (change <= 0 || over < 0.01) return true
+    if (change <= 0 || over < 0.01) return 0
     const fmt = n => formatAmount(n, now.currency)
     return confirm(`This is more than the client owes on ${inv.invoice_number}.\n\n`
       + `Invoice total: ${fmt(now.total)}\nAlready paid: ${fmt(now.amount_paid || 0)}\n`
       + `${replaced ? 'Paid after this change' : 'Paid after this payment'}: ${fmt(Number(now.amount_paid || 0) + change)}\nOverpaid by: ${fmt(over)}\n\n`
-      + 'Check it has not already been recorded. Save it anyway?')
+      + `Check it has not already been recorded.\n\nOK saves it and holds the extra as credit for ${client?.name || 'the client'} to use on another invoice.`) ? over : null
+  }
+
+  // Moves whatever this invoice is overpaid by into the client's credit
+  async function holdAsCredit() {
+    const { data, error } = await supabase.rpc('hold_overpayment_as_credit', { p_invoice: inv.id })
+    if (error) throw error
+    auditLog('credit.created', { entityType:'client_credit', entityId:data.id, entityLabel:inv.invoice_number, metadata:{ client: client?.name, amount: data.amount, currency: data.currency } })
+  }
+
+  // The payment itself is already saved, so a failure here must not read as one
+  async function holdAfterPayment() {
+    try { await holdAsCredit() }
+    catch (err) { alert('The payment was saved, but the extra could not be held as credit: ' + err.message) }
+  }
+
+  async function holdExisting() {
+    if (!confirm(`Hold ${formatAmount(overpaid, inv.currency)} as credit for ${client?.name || 'this client'}?\n\nIt can then be used on their other invoices.`)) return
+    setSaving(true)
+    try { await holdAsCredit(); onSave() }
+    catch (err) { alert('Could not hold the credit: ' + err.message) }
+    finally { setSaving(false) }
+  }
+
+  async function applyCredit(credit, amount) {
+    if (!(amount > 0)) return alert('Enter a valid amount')
+    setSaving(true)
+    try {
+      const rate = rates[credit.currency] || 1
+      const { error } = await supabase.from('payments').insert({
+        invoice_id: inv.id,
+        amount,
+        currency: credit.currency,
+        exchange_rate: rate,
+        amount_ngn: amount * rate,
+        method: 'credit',
+        credit_id: credit.id,
+        paid_at: new Date().toISOString().split('T')[0],
+        reference: credit.source?.invoice_number ? `from ${credit.source.invoice_number}` : null,
+        recorded_by: userId,
+      })
+      if (error) throw error
+      auditLog('credit.applied', { entityType:'client_credit', entityId:credit.id, entityLabel:inv.invoice_number, metadata:{ client: client?.name, amount, currency: credit.currency } })
+      onSave()
+    } catch (err) {
+      alert('Could not apply the credit: ' + err.message)
+    } finally { setSaving(false) }
   }
 
   async function addPayment() {
@@ -1780,7 +1858,8 @@ function InvoiceDetail({ invoice: inv, clients, rates, userId, onClose, onSave, 
     setSaving(true)
     try {
       const payRate = rates[payForm.currency] || 1
-      if (!await confirmOverpayment({ amount: amt, currency: payForm.currency, amount_ngn: amt * payRate })) return
+      const over = await confirmOverpayment({ amount: amt, currency: payForm.currency, amount_ngn: amt * payRate })
+      if (over === null) return
       const { error } = await supabase.from('payments').insert({
         invoice_id: inv.id,
         amount: amt,
@@ -1795,6 +1874,7 @@ function InvoiceDetail({ invoice: inv, clients, rates, userId, onClose, onSave, 
       })
       if (error) throw error
       auditLog('payment.added', { entityType:'payment', entityLabel:inv.invoice_number, metadata:{ amount:amt, currency:payForm.currency, method:payForm.method } })
+      if (over > 0) await holdAfterPayment()
       onSave()
       onClose()
     } catch (err) {
@@ -1809,7 +1889,8 @@ function InvoiceDetail({ invoice: inv, clients, rates, userId, onClose, onSave, 
     setSaving(true)
     try {
       const payRate = rates[updates.currency] || 1
-      if (!await confirmOverpayment({ amount: amt, currency: updates.currency, amount_ngn: amt * payRate }, payments.find(p => p.id === paymentId))) return
+      const over = await confirmOverpayment({ amount: amt, currency: updates.currency, amount_ngn: amt * payRate }, payments.find(p => p.id === paymentId))
+      if (over === null) return
       const { error } = await supabase.from('payments').update({
         amount: amt,
         currency: updates.currency,
@@ -1821,6 +1902,7 @@ function InvoiceDetail({ invoice: inv, clients, rates, userId, onClose, onSave, 
         notes: updates.notes,
       }).eq('id', paymentId)
       if (error) throw error
+      if (over > 0) await holdAfterPayment()
       onSave()
       return true
     } catch (err) {
@@ -1829,7 +1911,12 @@ function InvoiceDetail({ invoice: inv, clients, rates, userId, onClose, onSave, 
   }
 
   async function deletePayment(paymentId) {
-    if (!confirm('Delete this payment record? The invoice balance will be recalculated.')) return
+    const p = payments.find(x => x.id === paymentId)
+    if (!confirm(p?.credit_id
+      ? Number(p.amount) < 0
+        ? 'Undo this credit? The invoice will show as overpaid again and the client will no longer have the credit.'
+        : 'Remove this credit from the invoice? It goes back to the client, and the invoice balance will be recalculated.'
+      : 'Delete this payment record? The invoice balance will be recalculated.')) return
     setSaving(true)
     try {
       const { error } = await supabase.from('payments').delete().eq('id', paymentId)
@@ -2121,16 +2208,16 @@ function InvoiceDetail({ invoice: inv, clients, rates, userId, onClose, onSave, 
                     <div key={p.id} style={{ display:'flex', justifyContent:'space-between', alignItems:'center', padding:'8px 0', borderBottom:'1px solid var(--line-soft)', fontSize:13 }}>
                       <div>
                         <span style={{ fontWeight:500 }}>{formatAmount(p.amount, p.currency)}</span>
-                        <span style={{ color:'var(--muted)', marginLeft:8 }}>{p.method} {'\u00B7'} {p.paid_at}</span>
+                        <span style={{ color:'var(--muted)', marginLeft:8 }}>{paymentMethodLabel(p)} {'\u00B7'} {p.paid_at}</span>
                         {p.reference && <span style={{ color:'var(--muted)', marginLeft:8, fontSize:11 }}>ref: {p.reference}</span>}
                       </div>
                       <div style={{ display:'flex', alignItems:'center', gap:10 }}>
                         <div style={{ color:'var(--muted)', fontSize:11 }}>
-                          {p.currency !== 'NGN' && `\u2248 \u20A6${Number(p.amount_ngn).toLocaleString('en-NG',{maximumFractionDigits:0})}`}
+                          {p.currency !== 'NGN' && Number(p.amount) > 0 && `\u2248 \u20A6${Number(p.amount_ngn).toLocaleString('en-NG',{maximumFractionDigits:0})}`}
                         </div>
-                        {/* Voucher payments are fixed; delete one to put its value back on the voucher */}
-                        {!p.voucher_id && <button onClick={() => setEditingPayment(p.id)} style={{ background:'none', border:'none', cursor:'pointer', color:'var(--muted)', fontSize:12 }}>Edit</button>}
-                        <button onClick={() => deletePayment(p.id)} style={{ background:'none', border:'none', cursor:'pointer', color:'var(--red,#c0392b)', fontSize:12 }}>Delete</button>
+                        {/* Voucher and credit payments are fixed; delete one to put its value back */}
+                        {!p.voucher_id && !p.credit_id && <button onClick={() => setEditingPayment(p.id)} style={{ background:'none', border:'none', cursor:'pointer', color:'var(--muted)', fontSize:12 }}>Edit</button>}
+                        <button onClick={() => deletePayment(p.id)} style={{ background:'none', border:'none', cursor:'pointer', color:'var(--red,#c0392b)', fontSize:12 }}>{p.credit_id ? 'Undo' : 'Delete'}</button>
                       </div>
                     </div>
                   )
@@ -2139,9 +2226,15 @@ function InvoiceDetail({ invoice: inv, clients, rates, userId, onClose, onSave, 
               <div style={{ marginTop:12, display:'flex', justifyContent:'space-between', fontWeight:500 }}>
                 <span>Balance due</span>
                 <span style={{ color: Number(inv.balance_due) > 0 ? 'var(--amber)' : 'var(--green)' }}>
-                  {formatAmount(inv.balance_due, inv.currency)}
+                  {overpaid > 0 ? formatAmount(0, inv.currency) : formatAmount(inv.balance_due, inv.currency)}
                 </span>
               </div>
+              {overpaid > 0 && (
+                <div style={{ marginTop:10, padding:'10px 12px', background:'var(--parchment)', borderRadius:3, display:'flex', justifyContent:'space-between', alignItems:'center', gap:10, fontSize:13 }}>
+                  <span>Overpaid by <strong>{formatAmount(overpaid, inv.currency)}</strong></span>
+                  <button className="btn btn-outline btn-sm" onClick={holdExisting} disabled={saving}>Hold as client credit</button>
+                </div>
+              )}
             </div>
           </div>
 
@@ -2156,6 +2249,15 @@ function InvoiceDetail({ invoice: inv, clients, rates, userId, onClose, onSave, 
                 ))}
               </div>
             </div>
+
+            {usableCredits.length > 0 && (
+              <div style={{ background:'var(--parchment)', padding:'12px 14px', borderRadius:3 }}>
+                <div style={{ fontSize:11, textTransform:'uppercase', letterSpacing:'.08em', color:'var(--muted)', marginBottom:8 }}>Client credit</div>
+                {usableCredits.map(c => (
+                  <CreditRow key={c.id} credit={c} invoice={inv} rate={rates[c.currency] || 1} saving={saving} onApply={amt => applyCredit(c, amt)} />
+                ))}
+              </div>
+            )}
 
             <div style={{ borderTop:'1px solid var(--line)', paddingTop:14 }}>
               <div style={{ fontSize:11, textTransform:'uppercase', letterSpacing:'.08em', color:'var(--muted)', marginBottom:10 }}>Record payment</div>
@@ -2263,6 +2365,31 @@ function InvoiceDetail({ invoice: inv, clients, rates, userId, onClose, onSave, 
               <button className="btn btn-primary" onClick={openEmailDraft}>Open email</button>
             </div>
           </div>
+        </div>
+      )}
+    </div>
+  )
+}
+
+// One of the client's credits, offered against an invoice they still owe on.
+// Starts at the most that can be used: the credit left or the balance due.
+function CreditRow({ credit, invoice, rate, saving, onApply }) {
+  const sameCurrency = credit.currency === invoice.currency
+  const owed = Number(invoice.balance_due) / (sameCurrency ? 1 : rate)
+  const [amount, setAmount] = useState(String(Math.min(credit.balance, Math.floor(owed * 100 + 1e-6) / 100)))
+  return (
+    <div style={{ marginBottom:8 }}>
+      <div style={{ fontSize:13, marginBottom:6 }}>
+        <strong>{formatAmount(credit.balance, credit.currency)}</strong> available
+        {credit.source?.invoice_number && <span style={{ color:'var(--muted)', fontSize:11 }}> from {credit.source.invoice_number}</span>}
+      </div>
+      <div style={{ display:'flex', gap:8 }}>
+        <input className="form-input" type="number" aria-label={`Credit to use in ${credit.currency}`} style={{ flex:1, minWidth:0 }} value={amount} onChange={e => setAmount(e.target.value)} />
+        <button className="btn btn-gold btn-sm" disabled={saving} onClick={() => onApply(parseFloat(amount))}>Apply credit</button>
+      </div>
+      {!sameCurrency && Number(amount) > 0 && (
+        <div style={{ fontSize:11, color:'var(--muted)', marginTop:4 }}>
+          Pays {formatAmount(Number(amount) * rate, invoice.currency)} at 1 {credit.currency} = {formatAmount(rate, 'NGN')}
         </div>
       )}
     </div>
@@ -2395,7 +2522,7 @@ ${payments.length>0?`<tr><td></td><td style="text-align:right;color:#2d6a4f;font
 ${bal>0?`<tr><td></td><td style="text-align:right;font-weight:600">Balance due</td><td class="td-amt" style="font-weight:600;color:#92600a">${formatAmount(bal,inv.currency)}</td></tr>`:''}
 </tbody></table>
 ${inv.notes?`<div style="margin-top:18px;font-size:11px;color:#6b6760;padding:10px 12px;background:#f8f7f5;border-radius:3px;">${e(inv.notes)}</div>`:''}
-${payments.length>0?`<div style="margin-top:24px"><div style="font-size:8px;text-transform:uppercase;letter-spacing:.07em;color:#aaa;margin-bottom:8px">Payment history</div>${payments.map(p=>`<div style="display:flex;justify-content:space-between;padding:5px 0;border-bottom:1px solid #ece8e1;font-size:11px"><span style="color:#6b6760">${p.paid_at?e(p.paid_at)+' &middot; ':''}${e(p.method)}${p.reference?' &middot; '+e(p.reference):''}</span><span>${formatAmount(p.amount,p.currency)}</span></div>`).join('')}</div>`:''}
+${payments.length>0?`<div style="margin-top:24px"><div style="font-size:8px;text-transform:uppercase;letter-spacing:.07em;color:#aaa;margin-bottom:8px">Payment history</div>${payments.map(p=>`<div style="display:flex;justify-content:space-between;padding:5px 0;border-bottom:1px solid #ece8e1;font-size:11px"><span style="color:#6b6760">${p.paid_at?e(p.paid_at)+' &middot; ':''}${e(paymentMethodLabel(p))}${p.reference?' &middot; '+e(p.reference):''}</span><span>${formatAmount(p.amount,p.currency)}</span></div>`).join('')}</div>`:''}
 ${(() => {
   const bank = bankAccount || null
   if (!bank) return ''

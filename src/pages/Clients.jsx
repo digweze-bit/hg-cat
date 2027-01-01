@@ -1,6 +1,7 @@
 import { useState, useEffect, useMemo } from 'react'
 import { supabase, fetchAll } from '../lib/supabase'
 import { CURRENCY_MAP, formatAmount } from '../lib/currencies'
+import { fetchClientCredits, creditTotals, paymentMethodLabel } from '../lib/clientCredits'
 import ClientModal from '../components/ClientModal'
 
 // Invoices that count against a client's account. Drafts aren't owed yet and
@@ -82,6 +83,7 @@ export default function Clients() {
   const [rawInvoices, setRawInvoices] = useState([])
   const [rates, setRates]             = useState({})
   const [visits, setVisits]           = useState([])
+  const [credits, setCredits]         = useState([])
   const [loading, setLoading]         = useState(true)
 
   const [search, setSearch]     = useState('')
@@ -92,7 +94,7 @@ export default function Clients() {
   const CLIENT_COLUMNS = 'id,name,prefix,company,job_title,email,phone,phone_mobile,phone_work,city,state,country,street,address,suburb,postcode,phone_2,street_2,city_2,state_2,country_2,notes,tags'
 
   async function load() {
-    const [c, inv, v, r] = await Promise.all([
+    const [c, inv, v, r, cr] = await Promise.all([
       fetchAll('clients', { select: CLIENT_COLUMNS, order: 'name' }),
       fetchAll('invoices', {
         select: 'id,invoice_number,client_id,status,currency,exchange_rate,total,total_ngn,amount_paid,balance_due,issue_date,due_date,is_gift_card',
@@ -105,7 +107,9 @@ export default function Clients() {
       // Last-resort rates, for ordering invoices that never recorded one
       supabase.from('exchange_rates').select('currency,rate').eq('base', 'NGN')
         .then(r => Object.fromEntries((r.data || []).map(x => [x.currency, Number(x.rate)]))),
+      fetchClientCredits(),
     ])
+    setCredits(cr)
     setClients(c)
     setRawInvoices(inv)
     setVisits(v)
@@ -143,12 +147,14 @@ export default function Clients() {
 
   const byClient = useMemo(() => {
     const map = {}
-    const ensure = id => (map[id] = map[id] || { invoices: [], visits: [] })
+    const ensure = id => (map[id] = map[id] || { invoices: [], visits: [], credits: [] })
+    credits.forEach(c => ensure(c.client_id).credits.push(c))
     invoices.forEach(inv => { if (inv.client_id) ensure(inv.client_id).invoices.push(inv) })
     visits.forEach(v => { if (v.client_id) ensure(v.client_id).visits.push(v) })
 
     Object.values(map).forEach(entry => {
       entry.totals      = sumByCurrency(entry.invoices)
+      entry.credit      = creditTotals(entry.credits)
       entry.owing       = entry.totals.filter(t => t.outstanding > 0.5)
       entry.paidCount   = entry.invoices.filter(i => i.status === 'paid').length
       entry.openCount   = entry.invoices.filter(i => OPEN_STATUSES.includes(i.status) && Number(i.balance_due) > 0).length
@@ -164,7 +170,9 @@ export default function Clients() {
         .reduce((s, i) => s + (Number(i.total_ngn) || (Number(i.total) || 0) * (i._rate || 0)), 0)
     })
     return map
-  }, [invoices, visits])
+  }, [invoices, visits, credits])
+
+  const houseCredit = useMemo(() => creditTotals(credits), [credits])
 
   const houseTotals = useMemo(() => {
     const merged = {}
@@ -231,6 +239,14 @@ export default function Clients() {
             <div style={{ fontSize:11, color:'var(--muted)', marginTop:6, textTransform:'uppercase', letterSpacing:'.06em' }}>{label}</div>
           </div>
         ))}
+        {houseCredit.length > 0 && (
+          <div className="card" style={{ padding:'16px 18px' }}>
+            {houseCredit.map(([cur, amt]) => (
+              <div key={cur} style={{ fontFamily:'var(--font-serif)', fontSize:'1.35rem', color:'var(--blue)', lineHeight:1.25 }}>{money(amt, cur)}</div>
+            ))}
+            <div style={{ fontSize:11, color:'var(--muted)', marginTop:6, textTransform:'uppercase', letterSpacing:'.06em' }}>Client credit held</div>
+          </div>
+        )}
         <div className="card" style={{ padding:'16px 18px' }}>
           <div style={{ fontFamily:'var(--font-serif)', fontSize:'1.5rem', lineHeight:1.1 }}>{owingCount.toLocaleString()}</div>
           <div style={{ fontSize:11, color:'var(--muted)', marginTop:6, textTransform:'uppercase', letterSpacing:'.06em' }}>Owing clients</div>
@@ -290,6 +306,9 @@ export default function Clients() {
                             </div>
                           ))
                         : <div style={{ fontSize:12, color:'var(--muted)' }}>—</div>}
+                    {(e.credit || []).map(([cur, amt]) => (
+                      <div key={cur} style={{ fontSize:11, color:'var(--blue)', fontVariantNumeric:'tabular-nums' }}>{money(amt, cur)} credit</div>
+                    ))}
                     <div style={{ fontSize:10, color:'var(--muted)', marginTop:2 }}>
                       {(e.invoices?.length || 0)} inv {e.visits?.length ? `· ${e.visits.length} visit${e.visits.length === 1 ? '' : 's'}` : ''}
                     </div>
@@ -439,6 +458,20 @@ function ClientDetail({ client, entry, onClose, onEdit, onDelete, onVisitAdded }
               <div style={{ fontSize:13 }}>{value}</div>
             </div>
           ))}
+        </div>
+      )}
+
+      {entry.credit?.length > 0 && (
+        <div className="card" style={{ padding:'14px 16px', marginBottom:16, display:'flex', justifyContent:'space-between', alignItems:'center', gap:12 }}>
+          <div>
+            <div style={{ fontSize:11, textTransform:'uppercase', letterSpacing:'.08em', color:'var(--muted)' }}>Credit available</div>
+            <div style={{ fontSize:11, color:'var(--muted)', marginTop:3 }}>
+              From {[...new Set(entry.credits.filter(c => c.balance > 0).map(c => c.source?.invoice_number).filter(Boolean))].join(', ')}. Use it by opening one of their unpaid invoices in Sales.
+            </div>
+          </div>
+          <div style={{ fontSize:16, fontWeight:600, color:'var(--blue)', textAlign:'right', fontVariantNumeric:'tabular-nums' }}>
+            {entry.credit.map(([cur, amt]) => <div key={cur}>{formatAmount(amt, cur)}</div>)}
+          </div>
         </div>
       )}
 
@@ -843,7 +876,7 @@ function InvoiceView({ invoice, onClose }) {
               <span>
                 {p.paid_at || '—'}
                 <span style={{ color:'var(--muted)', marginLeft:8 }}>
-                  {[p.method, p.reference ? `ref ${p.reference}` : null].filter(Boolean).join(' · ')}
+                  {[paymentMethodLabel(p), p.reference ? `ref ${p.reference}` : null].filter(Boolean).join(' · ')}
                 </span>
               </span>
               <span style={{ color:'var(--green)', fontVariantNumeric:'tabular-nums' }}>{formatAmount(p.amount, p.currency || cur)}</span>
